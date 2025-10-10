@@ -30,7 +30,7 @@ function toggleTheme(){
 }
 
 function csvToArray(text, delimiter = ','){
-  const rows = text.trim().split(/\r?\n/);
+  const rows = text.replace(/\uFEFF/g,'').trim().split(/\r?\n/);
   return rows.map(r => {
     // naive CSV split, handles quoted commas minimally
     const result = [];
@@ -92,6 +92,7 @@ function toNumberOrNull(v){
 function summarize(columns, data){
   const statsContainer = document.getElementById('summary-stats');
   statsContainer.innerHTML = '';
+  if(!columns.length){ return; }
   columns.forEach(c => {
     const values = data.map(r => r[c]).filter(v => v !== '' && v != null);
     const nums = values.map(toNumberOrNull).filter(v => v != null);
@@ -122,7 +123,7 @@ function parseCSVFile(file){
         const text = String(reader.result);
         const delim = detectDelimiter(text.slice(0, 2000));
         const rows = csvToArray(text, delim);
-        const header = rows[0];
+        const header = (rows[0]||[]).map(h=>h||'col_'+Math.random().toString(36).slice(2,6));
         const dataRows = rows.slice(1).filter(r => r.some(v => v && v.trim() !== ''));
         const data = dataRows.map(r => Object.fromEntries(header.map((h, i) => [h, r[i]])));
         resolve({ columns: header, data });
@@ -216,6 +217,7 @@ function simulateApriori(transactions, minSupport=0.2){
 
 // Charts
 let scoreChart, runtimeChart;
+const cardChartMap = new WeakMap();
 function renderScatter(canvas, result){
   const ctx = canvas.getContext('2d');
   const colors = ['#7c5cff','#4ade80','#f59e0b','#ef4444','#22c55e','#06b6d4'];
@@ -266,6 +268,11 @@ function buildPredictForm(columns){
     wrap.innerHTML = `${c}<input type="text" name="${c}" placeholder="Enter ${c}">`;
     form.appendChild(wrap);
   });
+  // Focus the first input for faster data entry
+  const first = form.querySelector('input');
+  if(first){
+    setTimeout(()=> first.focus(), 0);
+  }
 }
 
 function runPrediction(){
@@ -309,7 +316,7 @@ const Samples = {
 function loadSample(name){
   const text = Samples[name];
   if(!text) return;
-  const delim = name==='basket' ? ',' : ','; // CSV for all, basket has semicolon-separated items in one column
+  const delim = ','; // CSV for all; basket uses semicolon within a single column
   const rows = csvToArray(text, delim);
   const columns = rows[0];
   const data = rows.slice(1).map(r => Object.fromEntries(columns.map((h,i)=>[h, r[i]])));
@@ -351,6 +358,15 @@ function init(){
   document.addEventListener('keydown', (e)=>{
     if(e.key === 'Escape') setSidebar(false);
   });
+  // Open sidebar by default on desktop widths for alignment
+  if(window.matchMedia('(min-width: 801px)').matches){
+    const sidebar = document.getElementById('sidebar');
+    const toggleBtn = document.getElementById('sidebar-open');
+    sidebar.classList.add('open');
+    toggleBtn.classList.remove('active');
+    sidebar.setAttribute('aria-hidden','false');
+    toggleBtn.setAttribute('aria-expanded','true');
+  }
 
   // Upload
   document.getElementById('file-input').addEventListener('change', async (e)=>{
@@ -370,9 +386,21 @@ function init(){
     }
   });
 
-  document.getElementById('use-sample-iris').addEventListener('click', ()=> loadSample('iris'));
-  document.getElementById('use-sample-sales').addEventListener('click', ()=> loadSample('sales'));
-  document.getElementById('use-sample-basket').addEventListener('click', ()=> loadSample('basket'));
+  document.getElementById('use-sample-iris').addEventListener('click', (e)=>{ e.preventDefault(); loadSample('iris'); });
+  document.getElementById('use-sample-sales').addEventListener('click', (e)=>{ e.preventDefault(); loadSample('sales'); });
+  document.getElementById('use-sample-basket').addEventListener('click', (e)=>{ e.preventDefault(); loadSample('basket'); });
+
+  // Wire challenge dataset buttons in the challenges section
+  document.querySelectorAll('.btn.load-dataset').forEach(btn => {
+    btn.addEventListener('click', (e)=>{
+      e.preventDefault();
+      const ds = btn.getAttribute('data-ds');
+      loadSample(ds);
+      // focus the first predict input if present
+      const firstInput = document.querySelector('#predict-form input');
+      if(firstInput) firstInput.focus();
+    });
+  });
 
   // Algorithms run buttons
   document.querySelectorAll('.card.algo').forEach(card => {
@@ -387,7 +415,12 @@ function init(){
         const k = Number(card.querySelector('.input-k')?.value || 3);
         result = simulateKMeans(rows, k);
         const canvas = card.querySelector('canvas.algo-chart');
-        if(canvas){ renderScatter(canvas, result); }
+        if(canvas){
+          const existing = cardChartMap.get(canvas);
+          if(existing && typeof existing.destroy === 'function') existing.destroy();
+          const chart = renderScatter(canvas, result);
+          cardChartMap.set(canvas, chart);
+        }
       } else if(algo === 'agglomerative'){
         result = simulateAgglomerative(rows);
       } else if(algo === 'divisive'){
@@ -424,7 +457,10 @@ function init(){
     });
   });
 
-  document.getElementById('predict-run').addEventListener('click', runPrediction);
+  document.getElementById('predict-run').addEventListener('click', (e)=>{ e.preventDefault(); runPrediction(); });
+  // Allow Enter key in predict form to trigger prediction cleanly
+  const predictForm = document.getElementById('predict-form');
+  predictForm.addEventListener('submit', (e)=>{ e.preventDefault(); runPrediction(); });
 
   document.getElementById('download-processed').addEventListener('click', ()=>{
     if(!appState.columns.length) return alert('No data loaded');
