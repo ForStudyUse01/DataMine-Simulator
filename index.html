@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DataMine Simulator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+    <aside class="sidebar" id="sidebar" aria-hidden="false">
+        <div class="sidebar-header">
+            <span class="logo">DM</span>
+            <button id="sidebar-close" class="icon-btn" aria-label="Close sidebar" aria-controls="sidebar" aria-expanded="true">✕</button>
+        </div>
+        <nav class="side-nav">
+            <a href="#upload-section">Upload</a>
+            <a href="#algorithm-section">Algorithms</a>
+            <a href="#dashboard-section">Dashboard</a>
+            <a href="#predict-section">Predict</a>
+            <a href="#challenges-section">Challenges</a>
+        </nav>
+        <div class="sidebar-footer">
+            <button id="theme-toggle" class="btn btn-ghost" aria-label="Toggle theme">🌙</button>
+        </div>
+    </aside>
+
+    <header class="topbar">
+        <button id="sidebar-open" class="hamburger" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false">
+            <span class="hamburger-box" aria-hidden="true">
+                <span class="hamburger-inner"></span>
+            </span>
+        </button>
+        <h1>DataMine Simulator</h1>
+        <nav class="top-nav">
+            <a href="#upload-section">Upload</a>
+            <a href="#algorithm-section">Algorithms</a>
+            <a href="#dashboard-section">Dashboard</a>
+            <a href="#predict-section">Predict</a>
+            <a href="#challenges-section">Challenges</a>
+        </nav>
+        <button id="theme-toggle-top" class="btn btn-ghost" aria-label="Toggle theme">🌙</button>
+    </header>
+
+    <main class="container">
+        <section id="upload-section" class="section card">
+            <div class="section-header">
+                <h2>Upload Dataset</h2>
+                <div class="actions">
+                    <input type="file" id="file-input" accept=".csv,.tsv,.txt,.xlsx" />
+                    <button id="use-sample-iris" class="btn">Use Iris Sample</button>
+                    <button id="use-sample-sales" class="btn">Use Sales Sample</button>
+                    <button id="use-sample-basket" class="btn">Use Basket Sample</button>
+                </div>
+            </div>
+            <div id="upload-info" class="muted">Supported: CSV/TSV. Excel .xlsx not fully supported without libraries.</div>
+            <div class="grid two">
+                <div>
+                    <h3>Preview (first 10 rows)</h3>
+                    <div class="table-wrap">
+                        <table id="preview-table"></table>
+                    </div>
+                </div>
+                <div>
+                    <h3>Summary Statistics</h3>
+                    <div id="summary-stats" class="stats-grid"></div>
+                </div>
+            </div>
+            <div class="actions">
+                <button id="download-processed" class="btn btn-secondary">Download Processed CSV</button>
+                <button id="download-log" class="btn btn-secondary">Download Log</button>
+            </div>
+        </section>
+
+        <section id="algorithm-section" class="section">
+            <h2>Algorithm Simulations</h2>
+            <div class="cards-grid">
+                <div class="card algo" data-algo="kmeans">
+                    <h3>K-Means Clustering</h3>
+                    <p>Partition observations into k clusters by minimizing within-cluster variance. Useful for pattern discovery.</p>
+                    <div class="controls">
+                        <label>k <input type="number" min="2" max="10" value="3" class="input-k"></label>
+                        <button class="btn run-btn">Run Algorithm</button>
+                    </div>
+                    <canvas class="algo-chart"></canvas>
+                    <div class="algo-output"></div>
+                </div>
+                <div class="card algo" data-algo="agglomerative">
+                    <h3>Agglomerative Clustering</h3>
+                    <p>Bottom-up hierarchical clustering that merges the closest pairs of clusters iteratively.</p>
+                    <div class="controls">
+                        <button class="btn run-btn">Run Algorithm</button>
+                    </div>
+                    <canvas class="algo-chart"></canvas>
+                    <div class="algo-output"></div>
+                </div>
+                <div class="card algo" data-algo="divisive">
+                    <h3>Divisive Clustering</h3>
+                    <p>Top-down hierarchical clustering that splits clusters until singleton clusters remain.</p>
+                    <div class="controls">
+                        <button class="btn run-btn">Run Algorithm</button>
+                    </div>
+                    <canvas class="algo-chart"></canvas>
+                    <div class="algo-output"></div>
+                </div>
+                <div class="card algo" data-algo="decision-tree">
+                    <h3>Decision Tree Classifier</h3>
+                    <p>Tree-structured model that splits features to predict class labels. Interpretable and fast.</p>
+                    <div class="controls">
+                        <button class="btn run-btn">Run Algorithm</button>
+                    </div>
+                    <canvas class="algo-chart"></canvas>
+                    <div class="algo-output"></div>
+                </div>
+                <div class="card algo" data-algo="random-forest">
+                    <h3>Random Forest</h3>
+                    <p>Ensemble of decision trees aggregated to improve accuracy and reduce overfitting.</p>
+                    <div class="controls">
+                        <button class="btn run-btn">Run Algorithm</button>
+                    </div>
+                    <canvas class="algo-chart"></canvas>
+                    <div class="algo-output"></div>
+                </div>
+                <div class="card algo" data-algo="linear-regression">
+                    <h3>Linear Regression</h3>
+                    <p>Models relationships between variables using a linear equation with coefficients.</p>
+                    <div class="controls">
+                        <button class="btn run-btn">Run Algorithm</button>
+                    </div>
+                    <canvas class="algo-chart"></canvas>
+                    <div class="algo-output"></div>
+                </div>
+                <div class="card algo" data-algo="apriori">
+                    <h3>Apriori (Association Rules)</h3>
+                    <p>Discovers frequent itemsets and association rules like “X ⇒ Y” in transaction data.</p>
+                    <div class="controls">
+                        <label>Min Support <input type="number" min="0" max="1" step="0.05" value="0.2" class="input-support"></label>
+                        <button class="btn run-btn">Run Algorithm</button>
+                    </div>
+                    <div class="table-wrap small">
+                        <table class="algo-table"></table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="dashboard-section" class="section card">
+            <div class="section-header">
+                <h2>Comparison Dashboard</h2>
+                <div class="actions">
+                    <button id="refresh-dashboard" class="btn">Refresh Charts</button>
+                    <button id="download-dashboard" class="btn btn-secondary">Download Charts PNG</button>
+                </div>
+            </div>
+            <div class="grid two">
+                <div class="card">
+                    <h3>Accuracy / Score</h3>
+                    <canvas id="score-chart"></canvas>
+                </div>
+                <div class="card">
+                    <h3>Runtime (ms)</h3>
+                    <canvas id="runtime-chart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <section id="predict-section" class="section card">
+            <div class="section-header">
+                <h2>Predictive Analytics</h2>
+                <div class="actions"><button id="predict-run" class="btn">Predict</button></div>
+            </div>
+            <form id="predict-form" class="form-grid"></form>
+            <div id="predict-result" class="highlight"></div>
+        </section>
+
+        <section id="challenges-section" class="section">
+            <h2>Mini Projects & Challenges</h2>
+            <div class="cards-grid">
+                <div class="card">
+                    <h3>Iris Classification</h3>
+                    <p>Use K-Means or Decision Tree on the Iris dataset. Challenge: achieve >90% simulated accuracy.</p>
+                    <div class="actions">
+                        <button class="btn load-dataset" data-ds="iris">Load Iris</button>
+                    </div>
+                </div>
+                <div class="card">
+                    <h3>Sales Forecast</h3>
+                    <p>Run Linear Regression to forecast revenue by advertising spend. Challenge: RMSE < 10.</p>
+                    <div class="actions">
+                        <button class="btn load-dataset" data-ds="sales">Load Sales</button>
+                    </div>
+                </div>
+                <div class="card">
+                    <h3>Market Basket Rules</h3>
+                    <p>Discover association rules in shopping baskets. Challenge: find rule with confidence > 0.7.</p>
+                    <div class="actions">
+                        <button class="btn load-dataset" data-ds="basket">Load Basket</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="footer">
+        <span>© <span id="year"></span> DataMine Simulator</span>
+        <a href="#upload-section">Back to top</a>
+    </footer>
+
+    <script src="script.js"></script>
+</body>
+</html>
+
+
