@@ -1,4 +1,4 @@
-name: test
+name: test and deploy
 on: [push, pull_request]
 
 permissions:
@@ -15,3 +15,26 @@ jobs:
       - name: Check the syntax of every script
         run: for file in js/*.js; do node --check "$file"; done
       - run: node --test test/core.test.js
+
+  # Publishes the site from main, and only once the test job has passed
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+      - id: pages
+        uses: actions/deploy-pages@v5
