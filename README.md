@@ -55,4 +55,4 @@ The scripts are plain files that share one global scope, so the app also opens s
 - Files over 10 MB are refused.
 - If a page cannot be drawn from an unusual file, it says so and the other pages keep working.
 - With "reduce motion" switched on in your system, animations are off.
-- GitHub Actions checks the syntax of every script and runs the tests on each push.
+- GitHub Actions checks the syntax of every script and runs the tests on each push. A push to `main` is published to GitHub Pages only after those checks pass (Pages source: GitHub Actions).
