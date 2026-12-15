@@ -2,6 +2,8 @@
 
 Load a CSV, read its statistics, compare machine learning models and ask questions about the data. Everything runs in the browser; no file is uploaded anywhere.
 
+**Live site:** https://forstudyuse01.github.io/DataMine-Simulator/
+
 ## Run
 
 Open `index.html`. There is no build step and nothing to install.
