@@ -187,9 +187,9 @@ function blocker({ task }) {
 // Headline numbers for the model as it is currently set up.
 function tiles(report, r) {
   const numbers = {
-    regression: [['R² (1 is perfect)', r.score], ['Typical miss', r.extra]],
-    classification: [['Right answers', percent(r.extra)], ['Balanced score (F1)', r.score]],
-    clustering: [['Groups', r.k], ['Separation (silhouette)', r.score]],
+    regression: [['How well it fits (1 is perfect)', r.score], ['Typical miss', r.extra]],
+    classification: [['Right answers', percent(r.extra)], ['Overall score (1 is perfect)', r.score]],
+    clustering: [['Groups', r.k], ['How clearly groups separate (1 is best)', r.score]],
   }[report.task];
   if (r.ms !== undefined) numbers.push(['Time taken', `${fmt(Math.max(1, Math.round(r.ms)))} ms`]);
   return statRow(numbers);
@@ -225,7 +225,7 @@ function lab(box, key, make, above, stale, first = '') {
 function rulesLab(box, stale) {
   const baskets = present(firstOf('items').values).map(listItems);
   lab(box, 'apriori', saved => Diagrams.rules(baskets, saved), ({ found }) => statRow([['Rules found', found.length],
-    ['Strongest lift', found.length ? `${Math.max(...found.map(r => r.lift)).toFixed(1)}×` : '–'], ['Baskets', baskets.length]]), stale);
+    ['Strongest pattern (times more often)', found.length ? `${Math.max(...found.map(r => r.lift)).toFixed(1)}×` : '–'], ['Baskets', baskets.length]]), stale);
 }
 
 // The list is grouped, so each model needs only its name.

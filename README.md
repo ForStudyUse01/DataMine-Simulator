@@ -103,7 +103,7 @@ Type a question or tap a suggestion. Answers lead with one plain sentence, follo
 
 Turn on the [AI assistant](#the-ai-assistant) above the chat to ask open-ended questions in your own words and get answers in full sentences, and to predict a column from values you type. Numbers are always computed by code, with or without the assistant.
 
-<img src="docs/screenshots/ask.png" alt="The Ask page answering which model is best, with a table comparing every model" width="100%">
+<img src="docs/screenshots/ask-models.jpg" alt="The Ask page answering which model is best in plain words, with a bar graph and a table comparing every model" width="100%">
 
 ### Three colour themes
 
@@ -300,5 +300,6 @@ On every push, GitHub Actions checks the syntax of every script and runs the 35 
 - **Forecasts continue the past.** They use simple, explainable methods and cannot see price changes, promotions or anything else that has not happened yet. With little history or noisy sales the test error can be large; the answer reports it. Only one measure is forecast at a time, and "by region" forecasts are not supported (filter with a value instead, for example "for North").
 - **The sample datasets are generated**, not real measurements.
 - Models run in your browser on a sample of the rows, so the scores are good for comparing models on your file, not for research claims.
+- **Some statistics terms remain in the explanations of how each model works** (for example cross-validation). The score tiles use plain labels such as "How well it fits (1 is perfect)" and "Overall score (1 is perfect)".
 - **Big files pause the page while they load.** The 25 MB limit is checked first, and any file over 2 MB shows "Reading your file…". Measured in the browser: 60,000 rows × 40 columns (11.3 MB) loaded in 1.5 seconds; a file near 25 MB should take a few seconds on a typical laptop (not measured at that size).
 - The assistant needs WebGPU and a one-off download of 0.3 to 1.5 GB, and it will not run when the page is opened from a file.
