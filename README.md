@@ -300,4 +300,5 @@ On every push, GitHub Actions checks the syntax of every script and runs the 35 
 - **Forecasts continue the past.** They use simple, explainable methods and cannot see price changes, promotions or anything else that has not happened yet. With little history or noisy sales the test error can be large; the answer reports it. Only one measure is forecast at a time, and "by region" forecasts are not supported (filter with a value instead, for example "for North").
 - **The sample datasets are generated**, not real measurements.
 - Models run in your browser on a sample of the rows, so the scores are good for comparing models on your file, not for research claims.
+- **Big files pause the page while they load.** The 25 MB limit is checked first, and any file over 2 MB shows "Reading your file…". Measured in the browser: 60,000 rows × 40 columns (11.3 MB) loaded in 1.5 seconds; a file near 25 MB should take a few seconds on a typical laptop (not measured at that size).
 - The assistant needs WebGPU and a one-off download of 0.3 to 1.5 GB, and it will not run when the page is opened from a file.
