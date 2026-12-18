@@ -83,7 +83,7 @@ function planMessages(ds, question) {
   ].filter(Boolean);
   const system = `You turn a question about one spreadsheet into a JSON query plan. You never answer the question yourself: a program runs the plan on every row.
 COLUMNS (use these names exactly):
-${Query.catalog(ds, 3000)}
+${Query.catalog(ds, 2000)}
 
 task "stat": one number about a column (average, total, lowest, highest, middle, count, distinct, spread, share), optionally for some rows only ("filters") or for each group ("by").
 task "rank": which group of the column "by" is highest or lowest for "measure" (order "desc" for highest, "asc" for lowest).
@@ -267,6 +267,9 @@ function example(ds, target) {
 
 // ---------- The model itself (browser only) ----------
 
+// The model reads a long prompt in small pieces, so the graphics card hands control back between them and the page keeps drawing.
+const CHUNKS = { prefill_chunk_size: 256 };
+
 const Assistant = (() => {
   let engine = null, worker = null, current = null, line = Promise.resolve();
   // The engine handles one request at a time: a second one while the first runs breaks it ("already been disposed"), so they queue.
@@ -284,13 +287,16 @@ const Assistant = (() => {
       try {
         if (engine) {
           engine.setInitProgressCallback(progress);
-          await engine.reload(id);
+          await engine.reload(id, CHUNKS);
         } else {
           const { CreateWebWorkerMLCEngine } = await import('./vendor/web-llm.js');
           worker = new Worker('js/ai-worker.js', { type: 'module' });
-          engine = await CreateWebWorkerMLCEngine(worker, id, { initProgressCallback: progress });
+          engine = await CreateWebWorkerMLCEngine(worker, id, { initProgressCallback: progress }, CHUNKS);
         }
         current = id;
+        // The first thing a model writes makes the graphics card prepare its programs, and on a laptop that can stall the whole page for
+        // about half a minute. Doing it here, while the page already says "Starting the model", means it never happens in the middle of a question.
+        await inLine(() => engine.chat.completions.create({ messages: [{ role: 'user', content: 'Hi' }], stream: false, temperature: 0, max_tokens: 1 })).catch(() => {});
       } catch (error) { off(); throw error; }
     },
     // One short reply in a fixed JSON shape (the library forces the shape), with no randomness.

@@ -261,7 +261,7 @@ async function modelReply({ q, explain, target: asked }) {
 }
 
 // The assistant (ai.js): a small language model in the browser. Code computes the numbers; the model words them.
-let thinking = false, warming = false, priming = null, aiLoad = null, aiError = '', repaintAI = () => {};
+let thinking = false, priming = null, aiLoad = null, aiError = '', repaintAI = () => {};
 const saved = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 const downloaded = () => (saved('ai-ready') ?? '').split(',');
@@ -278,14 +278,6 @@ function prime() {
   lockAsk();
   repaintAI();
   return priming;
-}
-
-// The first plan a model writes is slow (it prepares its output rules, up to a minute), so that is done once, right after the
-// model starts, while the Ask page says "Getting ready". Questions that code can answer do not wait for it.
-function warmUp() {
-  warming = true;
-  repaintAI();
-  Assistant.json([{ role: 'user', content: 'Reply with {"task":"none"}' }], Query.PLAN_SCHEMA, 8).catch(() => {}).finally(() => { warming = false; repaintAI(); });
 }
 
 // "Predict Species if Petal length is 5": the trained model gives the answer, typical values fill what was not said.
@@ -326,9 +318,9 @@ function ask() {
     bar.hidden = !aiLoad;
     if (aiLoad) bar.value = aiLoad.done;
     status.textContent = !usable ? 'This needs a recent Chrome or Edge, and the site opened from its web address, not from a file. The built-in answers still work.'
-      : aiError || (aiLoad ? aiLoad.text : priming ? 'Reading your file…' : warming ? 'Getting ready for open-ended questions (up to a minute, once). Questions the page can answer itself work right now.' : on ? 'Ask anything about this file. Numbers and predictions are computed from your rows, then put into words.'
+      : aiError || (aiLoad ? aiLoad.text : priming ? 'Reading your file…' : on ? 'Ask anything about this file. Numbers and predictions are computed from your rows, then put into words.'
         : !model ? 'Pick a model above to start the assistant. The first time, your browser fetches the model once (0.3 to 1.5 GB depending on the model) and keeps it, so later starts are quick. Your file is never sent anywhere.'
-          : 'Starting…');
+          : 'Your assistant is saved on this device. It starts the first time a question needs it (most are answered at once without it), so the page never pauses when you open this tab.');
     input.placeholder = on ? `Ask anything, or try: ${example(state.ds, mainTarget())}` : 'Ask a question';
   };
   repaintAI = paintAI;
@@ -346,7 +338,6 @@ function ask() {
       save('ai-ready', [...new Set([...downloaded(), id])].join(','));
       aiLoad = null;
       state.convo = null;
-      warmUp();
     } catch (error) {
       aiLoad = null;
       aiError = `Could not start the assistant: ${error.message}`;
@@ -355,7 +346,8 @@ function ask() {
     repaintAI();
   };
   select.onchange = () => start(select.value);
-  if (select.value && !Assistant.ready && !aiLoad && Assistant.supported()) start(select.value); // downloaded before: starts by itself
+  // A model that was downloaded before is NOT started when this page opens: its first start makes the graphics card stall the page for a while.
+  // It starts the first time a question needs it (most questions are answered by the page itself and never do).
 
   const part = (title, t, chart) => `${title ? `<h4 class="sub">${esc(title)}</h4>` : ''}${chartHtml(chart)}${table(t[0].map(pretty), t.slice(1))}`;
   const how = list => list?.length ? `<details class="how"><summary>How was this worked out?</summary><ul>${list.map(n => `<li>${esc(n)}</li>`).join('')}</ul></details>` : '';
@@ -373,7 +365,8 @@ function ask() {
     showFrom(message.el);
   };
   const send = async question => {
-    const { ds } = state, useAI = Assistant.ready && !thinking && !/^(hi|hello|hey)\b/i.test(question);
+    const { ds } = state, waiting = !Assistant.ready && !aiLoad && !!select.value && Assistant.supported(); // downloaded before, starts when needed
+    const useAI = (Assistant.ready || waiting) && !thinking && !/^(hi|hello|hey)\b/i.test(question);
     const asked = useAI ? followUp(ds, question, state.chat.findLast(m => m.you)?.you) : question; // what the model is asked
     const reply = answer(ds, asked);
     // The model is slow and will answer anything, so it is the last resort. Code answers whatever it can compute
@@ -382,10 +375,13 @@ function ask() {
     const topical = aboutData(ds, asked, state.chat.some(m => m.you));
     // a prediction needs no language model: the trained models make it, and the answer comes with a graph
     const predicting = topical && (!reply.forecast || reply.nodate) && !reply.query && !reply.models && wantsPrediction(asked);
-    const direct = !useAI || !!reply.models || predicting || usable(reply);
-    const message = reply.models ? { text: 'Training the models…' }
+    // a question that names nothing in the file is declined here, at once: no model is started or asked for that
+    const offTopic = useAI && !topical && !usable(reply) && !reply.models;
+    const direct = !useAI || !!reply.models || predicting || usable(reply) || offTopic;
+    const message = offTopic ? { text: outOfScope(ds) }
+      : reply.models ? { text: 'Training the models…' }
       : predicting ? { text: 'Working it out…' }
-      : direct ? reply : { text: 'Working out what you mean…', ai: true };
+      : direct ? reply : { text: waiting ? 'Starting the assistant, once. The page may pause for up to a minute while your graphics card gets ready…' : 'Working out what you mean…', ai: true };
     const turn = [{ you: question }, message];
     state.chat.push(...turn);
     turn.forEach(show);
@@ -405,12 +401,17 @@ function ask() {
 
     thinking = true;
     lockAsk();
+    if (waiting) {
+      await new Promise(r => setTimeout(r, 60)); // let the message above reach the screen before the pause
+      await start(select.value);
+    }
     let checked = null, computed = null; // the model's words once they pass the check, or an answer the code computed from its plan
     try {
-      const planned = await plan(ds, asked).catch(() => null);
+      // A question that names nothing in the file is declined by the page itself: asking the model costs seconds of graphics work, and the page freezes while it runs.
+      const planned = topical ? await plan(ds, asked).catch(() => null) : null;
       const runnable = Query.accept(ds, asked, planned); // only a plan that the question itself backs is run
-      if (runnable) computed = Query.execute(ds, runnable);
-      else if (!topical && (!planned || planned.task === 'none')) computed = { text: outOfScope(ds) }; // not about this file, by the page's check and by the model's
+      if (!topical) computed = { text: outOfScope(ds) };
+      else if (runnable) computed = Query.execute(ds, runnable);
       else if (planned?.task === 'none') computed = null; // the question names something in the file, so "none" is probably a slip: show what the code has
       else if (planned && planned.task !== 'describe') computed = reply.miss || reply.generic ? { text: outOfScope(ds) } : null; // a guess the question does not back is not run
       else {
