@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const { parseCSV, makeDataset, describe, sample } = require('../js/data.js');
 const { recommendSupervised, recommendClusters, apriori, pickModel } = require('../js/ml.js');
 const { answer } = require('../js/chat.js');
+const assistant = require('../js/ai.js');
 
 const ds = makeDataset('t', ['city', 'unit price', 'qty'], [['Pune', '10', '1'], ['Delhi', '20', '2'], ['Pune', '30', ''], ['Delhi', '40', '4']]);
 
@@ -22,6 +23,10 @@ test('chat: grouping, filters and counts', () => {
   assert.match(answer(ds, 'total unit price in Pune').text, /is 40 /);
   assert.match(answer(ds, 'how many rows where unit price > 15').text, /^3 rows/);
   assert.match(answer(ds, 'what moves together?').text, /correlations/i);
+});
+
+test('chat: asking which columns are related gives correlations, not the column list', () => {
+  assert.match(answer(sample('flowers'), 'Which two columns are most related?').text, /correlations/i);
 });
 
 test('chat: "top n rows by column" sorts by that column', () => {
@@ -69,4 +74,58 @@ test('clustering recovers separated groups; apriori finds the planted rule', asy
   assert.ok(groups.results.every(r => r.runs.length === 5)); // one run per group count, for the curve
   const rules = apriori(sample('baskets').cols[0].values.map(v => v.split(';')));
   assert.ok(rules.some(r => r.from.join() === 'Coffee' && r.to === 'Sugar'));
+});
+
+test('assistant: the file summary has group averages and stays small enough for the model', () => {
+  const pack = assistant.dataPack(sample('flowers'));
+  assert.match(pack, /Average Petal length by Species: setosa 1\.49, versicolor 4\.4, virginica 5\.53 \(highest virginica, lowest setosa\)/);
+  assert.ok(pack.length < 2500);
+  const wide = makeDataset('wide', Array.from({ length: 80 }, (_, i) => `c${i}`), [Array.from({ length: 80 }, (_, i) => String(i))]);
+  assert.ok(assistant.dataPack(wide).length < 5000, '80 columns are cut short');
+});
+
+test('assistant: a follow-up swaps the new value into the last question', () => {
+  const flowers = sample('flowers');
+  assert.strictEqual(assistant.followUp(flowers, 'And for virginica?', 'What is the average sepal width for setosa?'), 'what is the average sepal width for virginica');
+  assert.strictEqual(assistant.followUp(flowers, 'Top 3 rows by petal width', 'average sepal width for setosa'), 'Top 3 rows by petal width');
+});
+
+test('assistant: predictions use the values in the question and name what was assumed', async () => {
+  const flowers = sample('flowers'), question = 'Predict species if petal length is 5 and petal width is 1.8';
+  assert.ok(assistant.wantsPrediction(question) && !assistant.wantsPrediction('average petal width'));
+  assert.strictEqual(assistant.pickTarget(flowers, question, 'petal width'), 'species');
+  const report = await recommendSupervised(flowers, 'species');
+  const { text: facts, must } = assistant.predictFacts(report, question);
+  assert.strictEqual(must, 'virginica');
+  assert.match(facts, /Species = virginica/);
+  assert.match(facts, /Petal length = 5, Petal width = 1\.8/);
+  assert.match(facts, /typical value was used for: Sepal length = .*Sepal width = /);
+});
+
+test('assistant: old exchanges are dropped first and the opening stays', () => {
+  const ds = sample('flowers'), opening = [...assistant.opening(ds), { role: 'assistant', content: 'Ready.' }];
+  const turn = n => [{ role: 'user', content: `question ${n} ${'x'.repeat(2500)}` }, { role: 'assistant', content: `answer ${n}` }];
+  const long = [...opening, ...turn(1), ...turn(2), ...turn(3), ...turn(4)];
+  const kept = assistant.fit(long, assistant.asUser('next', ''));
+  assert.deepStrictEqual(kept.slice(0, 3), opening);
+  assert.match(kept.at(-1).content, /QUESTION\nnext/);
+  assert.ok(!kept.some(m => m.content.startsWith('question 1')) && kept.some(m => m.content.startsWith('question 4')));
+});
+
+test('assistant: a generic column summary is not offered to the model as a fact', () => {
+  const flowers = sample('flowers');
+  assert.ok(!assistant.usable(answer(flowers, 'Which species has the longest petals?')));
+  assert.ok(assistant.usable(answer(flowers, 'average sepal width by species')));
+});
+
+test('assistant: numbers the code did not supply, and predictions that miss the guess, are rejected', () => {
+  const sources = 'Prediction: Revenue = 65.85. Average sepal width for setosa 3.33. 150 rows';
+  assert.ok(assistant.grounded('The average is 3.33 over 150 rows.', sources));
+  assert.ok(assistant.grounded('About 3.3 on average.', sources), 'rounding is allowed');
+  assert.ok(!assistant.grounded('The average is 4.51.', sources));
+  assert.ok(assistant.grounded('It predicts revenue of about 66.', sources, '65.85'));
+  assert.ok(!assistant.grounded('The predicted revenue is 147.38.', sources, '65.85'));
+  assert.ok(!assistant.grounded('The predicted Species is versicolor.', sources, 'setosa'));
+  assert.ok(assistant.grounded('The predicted Species is setosa.', sources, 'setosa'));
+  assert.ok(assistant.grounded('It is 1,234 units', 'total 1234'));
 });

@@ -3,17 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- Only this site's own files and the web font may load, and scripts cannot make network requests. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'">
+  <!-- Only this site's own files may load, and its scripts cannot make network requests. The assistant's model files are fetched by its own worker (js/ai-worker.js), and only once it is turned on. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src data:; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>DataMine Simulator</title>
   <meta name="description" content="Upload a spreadsheet and get charts, plain-language highlights, predictions and answers. It all stays in your browser.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='5' fill='%23e5533d'/></svg>">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700;800&display=swap" rel="stylesheet" media="print">
   <!-- ?v= makes browsers fetch new files after an update: raise it when the stylesheet or a script changes -->
-  <link rel="stylesheet" href="style.css?v=5">
-  <script src="js/theme.js?v=5"></script>
+  <link rel="stylesheet" href="style.css?v=7">
+  <script src="js/theme.js?v=7"></script>
 </head>
 <body>
   <section id="landing" aria-label="Welcome">
@@ -76,13 +74,14 @@
   <dialog id="profile" aria-label="Column details" tabindex="-1"></dialog>
   <canvas id="trail" aria-hidden="true"></canvas>
 
-  <script src="js/data.js?v=5"></script>
-  <script src="js/ml.js?v=5"></script>
-  <script src="js/chat.js?v=5"></script>
-  <script src="js/fx.js?v=5"></script>
-  <script src="js/diagrams.js?v=5"></script>
-  <script src="js/explore.js?v=5"></script>
-  <script src="js/app.js?v=5"></script>
-  <script src="js/landing.js?v=5"></script>
+  <script src="js/data.js?v=7"></script>
+  <script src="js/ml.js?v=7"></script>
+  <script src="js/chat.js?v=7"></script>
+  <script src="js/ai.js?v=7"></script>
+  <script src="js/fx.js?v=7"></script>
+  <script src="js/diagrams.js?v=7"></script>
+  <script src="js/explore.js?v=7"></script>
+  <script src="js/app.js?v=7"></script>
+  <script src="js/landing.js?v=7"></script>
 </body>
 </html>

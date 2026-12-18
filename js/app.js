@@ -3,7 +3,7 @@ const $ = selector => document.querySelector(selector);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const view = $('#view');
 // Everything that belongs to the loaded file. `reports` has no prototype: its keys are column names.
-const fresh = () => ({ tab: 'summary', report: null, reports: Object.create(null), model: null, target: null, lab: {}, chat: [] });
+const fresh = () => ({ tab: 'summary', report: null, reports: Object.create(null), model: null, target: null, lab: {}, chat: [], convo: null });
 const state = { ds: null, ...fresh() };
 
 const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
@@ -257,37 +257,155 @@ async function modelReply({ q, explain, target: asked }) {
   };
 }
 
+// The assistant (ai.js): a small language model in the browser. Code computes the numbers; the model words them.
+let thinking = false, priming = null, aiLoad = null, aiError = '', repaintAI = () => {};
+const saved = key => { try { return localStorage.getItem(key); } catch { return null; } };
+const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+const downloaded = () => (saved('ai-ready') ?? '').split(',');
+const lockAsk = () => view.querySelectorAll('#ask, .chips').forEach(el => el.toggleAttribute('inert', thinking || priming !== null));
+
+// The model reads a summary of the file once; after that each question only adds its own lines.
+function prime() {
+  const { ds } = state;
+  priming ??= ready(ds).then(convo => { if (ds === state.ds) state.convo = convo; }).catch(() => {}).finally(() => {
+    priming = null;
+    lockAsk();
+    repaintAI();
+  });
+  lockAsk();
+  repaintAI();
+  return priming;
+}
+
+// "Predict Species if Petal length is 5": the trained model gives the answer, typical values fill what was not said.
+async function predictReply(question) {
+  const asked = pickTarget(state.ds, question, mainTarget());
+  const target = targetsFor('both').includes(asked) ? asked : mainTarget();
+  if (!target) return null;
+  const r = await getReport(target);
+  return r.task === 'clustering' ? null : predictFacts(r, question);
+}
+
 function ask() {
   const questions = suggestions(state.ds);
   view.innerHTML = `${intro('Ask about your data', 'Type a question in everyday words, or tap a suggestion.')}
+    <div class="card assistant" id="ai">
+      <div class="ai-top"><b>AI assistant</b><span class="tag" id="ai-tag"></span></div>
+      <div class="row">
+        <label>Model<select id="ai-model"><option value="">Off: choose a model to start it</option>${AI_MODELS.map(m => `<option value="${m.id}">${m.name} (${m.note}, ${m.size})</option>`).join('')}</select></label>
+      </div>
+      <progress id="ai-progress" max="1" hidden></progress>
+      <p class="muted" id="ai-status" aria-live="polite"></p>
+    </div>
     <div class="card">
       <div id="chat" aria-live="polite"></div>
       <div class="chips">${questions.map(s => `<button type="button" class="soft">${esc(pretty(s))}</button>`).join('')}</div>
       <form class="ask-form" id="ask"><input aria-label="Your question" placeholder="Ask a question" autocomplete="off"><button>Ask</button></form>
     </div>`;
   const log = $('#chat'), input = $('#ask input');
+  const [select, bar, status, tag] = ['#ai-model', '#ai-progress', '#ai-status', '#ai-tag'].map($);
+  const back = saved('ai-model');
+  select.value = Assistant.ready ? Assistant.model : downloaded().includes(back) ? back : '';
+
+  const paintAI = () => {
+    const on = Assistant.ready, usable = Assistant.supported(), model = AI_MODELS.find(m => m.id === select.value);
+    tag.textContent = !usable ? 'Not available' : aiLoad || priming ? 'Starting' : on ? `On, ${model.name}` : 'Off';
+    tag.classList.toggle('win', on && !priming);
+    select.disabled = !usable || !!aiLoad || !!priming;
+    bar.hidden = !aiLoad;
+    if (aiLoad) bar.value = aiLoad.done;
+    status.textContent = !usable ? 'This needs a recent Chrome or Edge, and the site opened from its web address, not from a file. The built-in answers still work.'
+      : aiError || (aiLoad ? aiLoad.text : priming ? 'Reading your file…' : on ? 'Ask anything about this file. Numbers and predictions are computed from your rows, then put into words.'
+        : !model ? 'Pick a model above to start the assistant. The first time, your browser fetches the model once (0.3 to 1.5 GB depending on the model) and keeps it, so later starts are quick. Your file is never sent anywhere.'
+          : 'Starting…');
+    input.placeholder = on ? `Ask anything, or try: ${example(state.ds, mainTarget())}` : 'Ask a question';
+  };
+  repaintAI = paintAI;
+  const start = async id => {
+    aiError = '';
+    if (!id) { Assistant.off(); state.convo = null; return paintAI(); }
+    aiLoad = { done: 0, text: 'Getting ready…' };
+    repaintAI();
+    try {
+      await Assistant.load(id, (done, text) => {
+        aiLoad = { done, text: `${/fetch/i.test(text) ? 'Downloading the model (first time only)' : 'Starting the model on your graphics card'}: ${share(done)}%` };
+        repaintAI();
+      });
+      save('ai-model', id);
+      save('ai-ready', [...new Set([...downloaded(), id])].join(','));
+      aiLoad = null;
+      state.convo = null;
+      prime();
+    } catch (error) {
+      aiLoad = null;
+      aiError = `Could not start the assistant: ${error.message}`;
+      select.value = Assistant.ready ? Assistant.model : '';
+    }
+    repaintAI();
+  };
+  select.onchange = () => start(select.value);
+  if (select.value && !Assistant.ready && !aiLoad && Assistant.supported()) start(select.value); // downloaded before: starts by itself
+
   const body = m => m.you ? esc(m.you)
-    : `<p>${esc(pretty(m.text))}</p>${m.table ? table(m.table[0].map(pretty), m.table.slice(1)) : ''}`;
+    : `<p>${esc(m.ai ? m.text : pretty(m.text))}</p>${m.table ? table(m.table[0].map(pretty), m.table.slice(1)) : ''}`;
   // a long answer is read from its first line, not its last
-  const showFrom = el => el.parentElement.scrollTop = el.offsetTop - el.parentElement.offsetTop;
+  const showFrom = el => el.parentElement.scrollTo({ top: el.offsetTop - el.parentElement.offsetTop, behavior: reduced ? 'auto' : 'smooth' });
   const show = m => {
-    log.insertAdjacentHTML('beforeend', `<div class="msg${m.you ? ' you' : ''}">${body(m)}</div>`);
+    log.insertAdjacentHTML('beforeend', `<div class="msg${m.you ? ' you' : ''}${m.ai ? ' ai' : ''}">${body(m)}</div>`);
     showFrom(m.el = log.lastElementChild);
   };
-  const send = async question => {
-    const { ds } = state, reply = answer(ds, question);
-    const message = reply.models ? { text: 'Training the models…' } : reply;
-    const turn = [{ you: question }, message];
-    state.chat.push(...turn);
-    turn.forEach(show);
-    if (!reply.models) return;
-    Object.assign(message, await modelReply(reply.models).catch(error => ({ text: error.message })));
-    if (ds !== state.ds) return;
+  const repaint = message => {
+    message.el.classList.toggle('ai', !!message.ai);
     message.el.innerHTML = body(message); // `el` follows the bubble, even if you changed tab meanwhile
     showFrom(message.el);
   };
+  const send = async question => {
+    const { ds } = state, useAI = Assistant.ready && !thinking && !/^(hi|hello|hey)\b/i.test(question);
+    const asked = useAI ? followUp(ds, question, state.chat.findLast(m => m.you)?.you) : question; // what the model is asked
+    const reply = answer(ds, asked);
+    const message = reply.models ? { text: 'Training the models…', ai: useAI } : useAI ? { text: 'Thinking…', ai: true } : reply;
+    const turn = [{ you: question }, message];
+    state.chat.push(...turn);
+    turn.forEach(show);
+    if (!reply.models && !useAI) return;
+
+    let facts = reply;
+    if (reply.models) facts = await modelReply(reply.models).catch(error => ({ text: error.message }));
+    else if (useAI && wantsPrediction(asked)) facts = await predictReply(asked).catch(() => null) ?? reply;
+    if (useAI && !state.convo) await prime();
+    if (!useAI || !state.convo) {
+      Object.assign(message, facts, { ai: false });
+      if (ds === state.ds) repaint(message);
+      return;
+    }
+
+    Object.assign(message, { text: 'Thinking…', table: usable(facts) ? facts.table : undefined });
+    thinking = true;
+    lockAsk();
+    let checked = null; // the model's words, once they pass the check
+    try {
+      // a prediction is checked before it is shown; other answers appear word by word and are checked at the end
+      const given = usable(facts) ? factsText(facts) : '';
+      const { text, convo } = await converse(state.convo, asked, given, facts.must ? () => {} : t => {
+        message.text = t;
+        message.el.querySelector('p')?.replaceChildren(t);
+      });
+      if (ds === state.ds) state.convo = convo; // the model keeps what it said, so the next question stays quick
+      if (text.trim() && grounded(text, `${convo[0].content}\n${given}`, facts.must)) checked = text;
+    } catch {
+      state.convo = null; // the model stopped: the next question starts its reading again
+    }
+    if (checked) message.text = checked;
+    else Object.assign(message, facts, { ai: false }); // the computed answer is always there as the fallback
+    thinking = false;
+    lockAsk();
+    if (ds === state.ds) repaint(message);
+  };
   show({ text: `Hi! I have read all ${plural(state.ds.rows, 'row')} of ${state.ds.name}. What would you like to know?` });
   state.chat.forEach(show);
+  paintAI();
+  lockAsk();
+  if (Assistant.ready && !state.convo) prime();
   $('#ask').onsubmit = event => {
     event.preventDefault();
     if (input.value.trim()) send(input.value.trim());

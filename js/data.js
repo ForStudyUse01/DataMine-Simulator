@@ -13,10 +13,11 @@ const complete = pair => pair[0] !== null && pair[1] !== null;
 const distinct = a => new Set(present(a)).size;
 const listItems = text => text.split(';').map(s => s.trim()).filter(Boolean); // "milk; bread" cells
 const tally = a => [...a.reduce((m, v) => m.set(v, (m.get(v) || 0) + 1), new Map())].sort((x, y) => y[1] - x[1]);
+// One formatter per style: toLocaleString with options builds a new one on every call, which was the slowest thing on the summary page.
+const NUMBERS = [undefined, 3, 2].map(digits => new Intl.NumberFormat('en-US', digits && { maximumFractionDigits: digits }));
 const fmt = n => n === null || n === undefined ? '–'
   : typeof n !== 'number' ? String(n)
-  : Number.isInteger(n) ? n.toLocaleString('en-US')
-  : n.toLocaleString('en-US', { maximumFractionDigits: Math.abs(n) < 1 ? 3 : 2 });
+  : NUMBERS[Number.isInteger(n) ? 0 : Math.abs(n) < 1 ? 1 : 2].format(n);
 const pretty = name => name.replace(/(?<=\w)_(?=\w)/g, ' ').replace(/^./, c => c.toUpperCase());
 
 function seeded(seed) { // mulberry32: same samples and same CV folds on every run

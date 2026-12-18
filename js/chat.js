@@ -91,7 +91,7 @@ function answer(ds, question) {
         ['Ask', 'Type a question, or tap a suggestion']],
     };
 
-  if (/\b(columns|fields|variables|features)\b/.test(q) && !/\b(missing|correlat)/.test(q))
+  if (/\b(columns|fields|variables|features)\b/.test(q) && !/\b(missing|correlat|relat|together|affect|depend)/.test(q))
     return { text: `${ds.cols.length} columns.`, table: [['Column', 'Type'], ...ds.cols.map(c => [c.name, c.type])] };
 
   if (/\b(missing|null|empty|blank)\b/.test(q)) {
@@ -165,11 +165,11 @@ function answer(ds, question) {
     const facts = col.type === 'number'
       ? [['count', d.count], ['mean', d.mean], ['median', d.median], ['min', d.min], ['max', d.max], ['std', d.std]]
       : [['count', d.count], ['distinct', d.unique], ['most common', d.top[0]?.[0] ?? '–']];
-    return { text: `${col.name}${scope}:`, table: [['Statistic', 'Value'], ...facts.map(([k, v]) => [k, fmt(v)])] };
+    return { generic: true, text: `${col.name}${scope}:`, table: [['Statistic', 'Value'], ...facts.map(([k, v]) => [k, fmt(v)])] };
   }
 
   if (filters.length) return { text: `${fmt(rows.length)} rows${scope}.` };
-  return { text: `I could not match that to this dataset. Try asking "${suggestions(ds)[0]}" or "How do I use this?"` };
+  return { miss: true, text: `I could not match that to this dataset. Try asking "${suggestions(ds)[0]}" or "How do I use this?"` };
 }
 
 function suggestions(ds) {
@@ -187,4 +187,4 @@ function suggestions(ds) {
   ].filter(Boolean).slice(0, 4).concat('How do I use this?');
 }
 
-if (typeof module !== 'undefined') module.exports = { answer, suggestions };
+if (typeof module !== 'undefined') module.exports = { answer, suggestions, norm, wordRe, escapeRe, findColumns };

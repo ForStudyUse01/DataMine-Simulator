@@ -4,11 +4,6 @@ const reduced = motion.matches; // every script after this one reads it
 
 (() => {
   const root = document.documentElement;
-  // The web font must not hold up the first paint: it is linked as print-only and switched on once loaded.
-  const font = document.querySelector('link[media="print"]'), show = () => { font.media = 'all'; };
-  if (font.sheet) show();
-  else font.onload = show;
-
   let saved;
   try { saved = localStorage.getItem('theme'); } catch { /* storage can be blocked */ }
   if (['navy', 'blush'].includes(saved)) root.dataset.theme = saved;
