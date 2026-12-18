@@ -94,9 +94,10 @@ Every model in one place, with its numbers and graphs on your data. Dropdowns ch
 
 ### 7. Ask
 
-Type a question or tap a suggestion. Answers come with tables where that helps. Out of the box this is a local question parser, so it understands a fixed set of question types:
+Type a question or tap a suggestion. Answers lead with one plain sentence, followed by a **chart** (bars for rankings and shares, a line with a shaded range for forecasts), a table, and a collapsed **"How was this worked out?"** list. Out of the box this is a local question engine that works on every row, so it understands a wide set of question types:
 
 - averages, totals, counts, top rows, grouping by a column, filters and correlations;
+- **"which" and "who" questions in any wording**: "Which species has the longest petals?", "who earns the most", "which month has the highest revenue", "what share of sales comes from North", "compare setosa and virginica". Words are matched by meaning, plurals and typos ("income" finds a salary column, "specis" finds species), and the answer is worked out over all rows ([`js/query.js`](js/query.js));
 - which model is best, and how to use the site;
 - **forecasts** and **top-seller analysis** for sales-like files (see [Forecasts and top sellers](#forecasts-and-top-sellers)), for example "Forecast revenue for the next 3 months" and "Analyse the top 5 sales".
 
@@ -128,14 +129,15 @@ What you can ask:
 
 - open-ended questions about the file, in your own words ("Which species has the longest petals?", "Describe this file");
 - follow-ups ("And for virginica?");
-- predictions from values you type: **"Predict Species if Petal length is 5 and Petal width is 1.8"**. Anything you leave out is filled with a typical value, and the answer says so.
+- predictions from values you type (these work without the assistant too): **"Predict Species if Petal length is 5 and Petal width is 1.8"**. Anything you leave out is filled with a typical value, and the answer says so.
 
 **How it stays honest and fast.** Small models are good at wording, bad at arithmetic, and will happily answer questions that have nothing to do with your file. So the work is split, and the model is the last resort:
 
-1. **Code answers whatever it can compute, instantly.** Averages, totals, counts, group-bys, top rows, "which model is best", predictions from typed values, forecasts and top-seller analysis all come straight from the same engine as the built-in chat, with no waiting for the model.
-2. **Questions that are not about your file are declined.** Before the model sees a question, the page checks that it names a column (or a word of one), a value in the file, the file itself, how to use the site, or follows on from the last answer. "Who is the president of France?" gets "That is not something I can find in this file, so I will not guess", and the model is never called.
-3. **The model handles the rest**: open-ended questions about the file that code cannot compute directly. It is given a short summary of the file (columns, averages for each group with the highest and lowest named, top groups, the trend over time, strongest links and a few rows) and told to answer only from it.
-4. **Its answer is checked.** Every number in it must be one the code supplied. An answer that fails the check is dropped and the computed answer is shown instead.
+1. **Code answers whatever it can compute, instantly, from every row.** Averages, totals, counts, group-bys, "which group is highest", shares, comparisons, top rows, "which model is best", predictions from typed values, forecasts and top-seller analysis all come from the same engine as the built-in chat, with no waiting for the model. The engine first tidies the question: synonyms, plurals and typos are rewritten to the file's own column and value names, and words it cannot place are left alone rather than guessed.
+2. **The model only turns an unusual question into a plan.** If the engine cannot read the question, the model is shown every column of the file (name, type, range or common values) and a few worked examples built from that same file, and must reply with a small JSON plan (a measure, a group, filters, highest or lowest). The library forces the reply into that shape, so it cannot ramble. A small model guesses, so the page runs a plan **only when the question itself backs every part of it**: each column and value in the plan must be named in the question (by meaning too), and anything that does not exist is rejected. "Which region lags behind on sales" can therefore never turn into "units in East". The model never does arithmetic and never names the winner; the page runs the plan over all rows. If nothing is backed, the page says it cannot answer instead of guessing.
+3. **Questions that are not about your file are declined.** A question is on topic when it names a column or a value (by meaning too), the file itself, or how to use the site, or when the model's plan says so. "Who is the president of France?" gets "That is not something I can find in this file, so I will not guess".
+4. **Open-ended questions** ("explain what is going on here") go to the model last. It is given a summary built from a single pass over every row and column (min, max, mean and median of each number, the common values of each category, group averages with the highest and lowest named, the trend over time, strongest links and a few rows), and told to answer only from it.
+5. **Its answer is checked.** Every number in it must be one the code supplied. An answer that fails the check is dropped and the computed answer is shown instead.
 
 | Model | Size | Needs | Good for |
 | --- | --- | --- | --- |
@@ -144,9 +146,9 @@ What you can ask:
 | Best (Gemma 2 2B) | 1.5 GB download | about 1.9 GB | the most careful answers |
 
 - **Needs** a recent Chrome or Edge (WebGPU) and the site opened from its web address. Opened from a file, the assistant switches itself off and the built-in answers keep working.
-- **Starting it** is one step: pick a model in the Ask tab and it starts. The first time, the browser has to fetch that model (a model is a large file, and a web page cannot already contain it), then keeps it. After that the model you used last starts by itself when you open Ask. Each start then reads your file once, which takes from a few seconds on a graphics card to about a minute on integrated graphics. After that most answers start within a few seconds.
-- **Measured accuracy.** A set of 14 questions on two sample files (grouping, averages, counts, predictions, follow-ups, "most related"), run in Chrome on integrated graphics: the Balanced model got 13 right and Best got 13 right. Both missed the same one: "Which species has the widest sepals?", where each picked the wrong group. That is a small sample, not a benchmark, and it was run before most answers moved to code, so it has not been repeated. Answers the model writes take about 5 to 15 seconds on integrated graphics, and a dedicated GPU is faster; answers computed by code are immediate.
-- **Limits.** It can still be wrong where the file gives it no computed number, for example when it has to compare two things by name. Check anything that matters against the Summary and Models tabs. Answers are short on purpose, and the reply is capped at about 120 tokens.
+- **Starting it** is one step: pick a model in the Ask tab and it starts. The first time, the browser has to fetch that model (a model is a large file, and a web page cannot already contain it), then keeps it. After that the model you used last starts by itself when you open Ask. Right after it starts, the model prepares its JSON output rules once, which took about 50 seconds on integrated graphics; the page says "Getting ready" and meanwhile answers everything it can compute itself. After that a plan takes 3 to 9 seconds. The file summary is read only when you ask a free-text question, and requests to the model are queued so two can never overlap.
+- **Accuracy.** Tested with the real Fast model (Qwen2.5 0.5B) on the Store sales sample, about ten questions, so a small sample and not a benchmark. It wrote a correct plan for a question like "what is the usual units figure for tablets", and the page ran it exactly. For "is the weather nice today" and "what is the capital of France" the model wrote made-up plans, and the check rejected them, so the page declined. It often labels a plan as "none" while filling in sensible fields, which is why the page trusts the question's own words over the model's label. For a question it cannot plan, the page shows what the code has (for example a column summary) instead of guessing. An earlier test of 14 questions with the real models, before answers moved to code, got 13 right; both models missed "Which species has the widest sepals?", which is now answered by code and is in the automated tests. Answers the model writes in free text take about 5 to 15 seconds on integrated graphics; answers computed by code are immediate.
+- **Limits.** Free-text answers can still be wrong where the file gives the model no computed number. Check anything that matters against the Summary and Models tabs. Free-text answers are short on purpose (capped at about 120 tokens).
 - The model library ([`@mlc-ai/web-llm`](https://github.com/mlc-ai/web-llm), Apache-2.0) is included unchanged in [`js/vendor/`](js/vendor/README.md), so no script is loaded from another site.
 
 ## Forecasts and top sellers
@@ -167,12 +169,25 @@ How it works ([`js/trends.js`](js/trends.js)):
 1. **Dates are found and read** in common forms: `2024-03-15`, `15/03/2024`, `3/15/2024`, `15 Mar 2024`, `March 2024`, `2024-Q1`, and a plain `year` column.
 2. **Sales are added up per period** (day, week, month, quarter or year): the finest one that gives 6 to 130 points with few gaps, or the one you asked for if the data allows. Columns that are not sales-like (a price, a rate) are averaged instead of added.
 3. **Three simple methods compete**: the recent level, a straight-line trend, and a trend plus a repeating pattern (a weekly pattern in daily data, a yearly one in monthly or quarterly data, when there are at least two full cycles). Each one forecasts the last few periods without seeing them, and the most accurate wins (a simpler method wins a near tie).
-4. **The answer says how far to trust it**: the forecast per period with a likely range (about 4 times in 5), the trend in the history, the busiest and quietest months, and how far off the winning method was in its own test. If that miss is large, the answer says the numbers are rough.
+4. **The answer says how far to trust it, in plain words**: a headline such as "expect about 626,757 over the next 3 months, down 4.7% from the 3 months before", a line on how well it guessed when the last months were hidden, a **chart** of the recent past with the forecast as a dashed line inside a shaded likely range (about 4 times in 5), and a collapsed list covering the history used, the trend, the busiest and quietest months and the method chosen. If the test miss is large, the answer says the numbers are rough.
 5. **An unfinished last period is left out** (for example a month with only a few days of data), so it is not read as a collapse. A forecast is never stretched further than the history it learned from.
 
-On the **Store sales** example (36 months of synthetic data), the next 3 months are forecast about 627,000 in revenue, with a December peak and a test error of about 9.5% a month.
+On the **Store sales** example (36 months of synthetic data), the next 3 months are forecast about 627,000 in revenue (down 4.7% on the 3 months before, as the December peak passes), with a test error of about 9.5% a month.
 
-A file with no date column says so, instead of guessing. For a file like **Ad sales** the useful question is a what-if one, such as "Predict revenue if tv spend is 50" (needs the assistant).
+A file with no date column says so, instead of guessing. For a file like **Ad sales** the useful question is a what-if one, such as "Predict revenue if tv spend is 50" (no assistant needed).
+
+### Predictions always come with a graph
+
+Every "predict" or "forecast" answer is drawn, and written in plain words with no statistics terms:
+
+- **A forecast over time** shows a line graph: what happened, then the forecast as a dashed line inside a shaded range. The text says how much more or less than before, why (for example "December is your busiest month and it falls just before"), and how much to trust it.
+- **A guess from values you type** ("Predict species if petal length is 5 and petal width is 1.8") needs no language model. For a category it draws every row of your file as a dot coloured by its answer, with your case ringed among its own kind. For a number it draws a track from the lowest to the highest value in your file with the average, the guess and the likely range. The text says how often the method was right (or how far off it was) when tested on your own rows.
+- A file with no dates cannot be forecast over time, so "forecast revenue" there gives the guess for a typical row and says so.
+- "Which model is best" and "how are the columns related" also get a bar graph, and plain sentences such as "Very strong link between petal length and petal width: when one goes up, the other usually does too".
+
+<img src="docs/screenshots/ask-forecast.jpg" alt="The Ask page answering a forecast in plain words, with a line graph of the past and a dashed forecast inside a shaded range" width="100%">
+
+<img src="docs/screenshots/ask-predict.jpg" alt="The Ask page predicting a flower species: every row of the file as a dot coloured by species, with the new case ringed among the virginica dots" width="100%">
 
 ### Top sellers
 
@@ -232,13 +247,13 @@ node --test test/core.test.js
 
 ## Using your own data
 
-- Accepted files: `.csv`, `.tsv` and `.txt`, up to 10 MB.
+- Accepted files: `.csv`, `.tsv` and `.txt`, up to 10 MB. Measured in Node on made-up files: 100,000 rows × 10 columns loads in under a second, 100,000 × 60 (32 MB of text) in about 2.5 seconds, 20,000 × 300 in about 2.5 seconds, and a question about any of them is answered in under 100 ms. Every row and column is read for answers and for the model's summary; the correlation search looks at the first 150 number columns and, for each pair, at most 20,000 rows.
 - The first row must be column names.
 - Commas, semicolons and tabs are detected as the separator.
 - A column is read as numbers, categories, or a list of items, depending on what it holds.
 - For **forecasts**, include a column of dates (the formats above, or a `year` column) and a number column such as sales or revenue. At least 6 periods of history are needed. Day-first dates such as `15/03/2024` are recognised when any day in the column is above 12.
 - For the **Shopping** (item baskets) view, a column holding lists of items separated by semicolons, such as `milk; bread; eggs`, is read as one basket per row.
-- Models train on at most 1,500 randomly chosen rows and clustering on 400, to stay fast.
+- Models train on at most 1,500 randomly chosen rows and clustering on 400, to stay fast. Charts draw at most 600 points.
 
 ## How it is built
 
@@ -251,16 +266,17 @@ node --test test/core.test.js
 | [`js/ml.js`](js/ml.js) | the models, cross-validation and the recommender |
 | [`js/chat.js`](js/chat.js) | the question parser behind **Ask** |
 | [`js/trends.js`](js/trends.js) | dates, forecasts and top-seller analysis |
+| [`js/query.js`](js/query.js) | the question engine: synonyms and typos, "which/who" rankings, shares, comparisons, and checking a model's plan |
 | [`js/ai.js`](js/ai.js) | the assistant: what the model is told, the answer check, loading the model |
 | [`js/ai-worker.js`](js/ai-worker.js) | runs the model away from the page so the interface stays smooth |
 | [`js/vendor/`](js/vendor/README.md) | the model library (Apache-2.0) |
 | [`fonts/`](fonts/OFL.txt) | the font (SIL Open Font License); the main set is inlined in the stylesheet |
 | [`js/fx.js`](js/fx.js) | cursor trail and start-page particles |
 | [`js/diagrams.js`](js/diagrams.js) | how each model works, drawn as charts |
-| [`js/explore.js`](js/explore.js) | shared graphs, the Models tab, pop-out column cards |
+| [`js/explore.js`](js/explore.js) | shared graphs (including the bars and forecast line in answers), the Models tab, pop-out column cards |
 | [`js/app.js`](js/app.js) | navigation and the main pages |
 | [`js/landing.js`](js/landing.js) | the glass pane and how it breaks (WebGL shaders) |
-| [`test/core.test.js`](test/core.test.js) | tests for parsing, models, selection, chat, the assistant's guards, forecasts and top sellers |
+| [`test/core.test.js`](test/core.test.js) | tests for parsing, models, selection, chat, the question engine, the assistant's guards, forecasts and top sellers |
 
 The scripts are classic files that share one global scope, so the app works from disk with no module loader. **Their order in `index.html` matters.** After changing a script or the stylesheet, raise the `?v=` number in `index.html` so browsers fetch the new file.
 
@@ -276,11 +292,11 @@ The scripts are classic files that share one global scope, so the app works from
 
 ## Tests and deployment
 
-On every push, GitHub Actions checks the syntax of every script and runs the 26 tests. A push to `main` is published to GitHub Pages **only after those checks pass**; if they fail, the live site stays as it was.
+On every push, GitHub Actions checks the syntax of every script and runs the 35 tests. A push to `main` is published to GitHub Pages **only after those checks pass**; if they fail, the live site stays as it was.
 
 ## Limits worth knowing
 
-- **The built-in Ask is not an AI.** It matches a fixed set of question shapes and says so when it does not understand. The optional assistant understands free wording, but it is a small model: it can misread a question, and its numbers are only shown when they match what the code computed.
+- **The built-in Ask is not an AI.** It matches question shapes (with synonyms and typos) and says so when it does not understand. The optional assistant reads free wording, but it is a small model: it can misread a question, so its plan is checked against your columns before it is run, and its words are only shown when their numbers match what the code computed.
 - **Forecasts continue the past.** They use simple, explainable methods and cannot see price changes, promotions or anything else that has not happened yet. With little history or noisy sales the test error can be large; the answer reports it. Only one measure is forecast at a time, and "by region" forecasts are not supported (filter with a value instead, for example "for North").
 - **The sample datasets are generated**, not real measurements.
 - Models run in your browser on a sample of the rows, so the scores are good for comparing models on your file, not for research claims.
