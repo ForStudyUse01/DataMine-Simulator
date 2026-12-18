@@ -249,16 +249,19 @@ async function modelReply({ q, explain, target: asked }) {
   };
   const amount = m => regression ? fmt(m.extra) : percent(m.extra);
   const named = r.results.find(m => q.includes(m.name.toLowerCase())); // "why not random forest?"
-  const best = `For ${pretty(r.target)} the best model is ${w.name}. ${regression ? `It is usually off by about ${amount(w)}.` : `It gets ${amount(w)} of rows right.`}`;
+  const best = `For ${pretty(r.target).toLowerCase()}, the best method is ${w.name}. ${regression ? `When I tested it on your rows, it was usually off by about ${amount(w)}.` : `When I tested it on your rows, it picked the right answer ${amount(w)} of the time.`}`;
   return {
     text: named && named !== w ? `${named.name}: ${named.why} ${best}` : `${best} ${w.why}`,
     table: [['Model', regression ? 'Off by about' : 'Right answers', 'Verdict'],
       ...r.results.map(m => [label(m), amount(m), m.chosen ? 'Best pick' : m.tied ? 'As good, but more complex' : 'Less accurate'])],
+    chart: { bars: r.results.map(m => [m.name, regression ? m.extra : 100 * m.extra]), mark: w.name, unit: regression ? undefined : '%',
+      caption: regression ? 'How far off each method usually is. A shorter bar is better. The best pick is highlighted.' : 'How often each method picks the right answer. A longer bar is better. The best pick is highlighted.' },
+    notes: ['I split your rows into 5 parts. For each method I hid one part, trained on the other four, and checked its guesses on the hidden part. Then I repeated that for every part.', 'When two methods are almost equally good, I pick the simpler one, because it is easier to explain and less likely to just memorise your rows.'],
   };
 }
 
 // The assistant (ai.js): a small language model in the browser. Code computes the numbers; the model words them.
-let thinking = false, priming = null, aiLoad = null, aiError = '', repaintAI = () => {};
+let thinking = false, warming = false, priming = null, aiLoad = null, aiError = '', repaintAI = () => {};
 const saved = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 const downloaded = () => (saved('ai-ready') ?? '').split(',');
@@ -275,6 +278,14 @@ function prime() {
   lockAsk();
   repaintAI();
   return priming;
+}
+
+// The first plan a model writes is slow (it prepares its output rules, up to a minute), so that is done once, right after the
+// model starts, while the Ask page says "Getting ready". Questions that code can answer do not wait for it.
+function warmUp() {
+  warming = true;
+  repaintAI();
+  Assistant.json([{ role: 'user', content: 'Reply with {"task":"none"}' }], Query.PLAN_SCHEMA, 8).catch(() => {}).finally(() => { warming = false; repaintAI(); });
 }
 
 // "Predict Species if Petal length is 5": the trained model gives the answer, typical values fill what was not said.
@@ -315,7 +326,7 @@ function ask() {
     bar.hidden = !aiLoad;
     if (aiLoad) bar.value = aiLoad.done;
     status.textContent = !usable ? 'This needs a recent Chrome or Edge, and the site opened from its web address, not from a file. The built-in answers still work.'
-      : aiError || (aiLoad ? aiLoad.text : priming ? 'Reading your file…' : on ? 'Ask anything about this file. Numbers and predictions are computed from your rows, then put into words.'
+      : aiError || (aiLoad ? aiLoad.text : priming ? 'Reading your file…' : warming ? 'Getting ready for open-ended questions (up to a minute, once). Questions the page can answer itself work right now.' : on ? 'Ask anything about this file. Numbers and predictions are computed from your rows, then put into words.'
         : !model ? 'Pick a model above to start the assistant. The first time, your browser fetches the model once (0.3 to 1.5 GB depending on the model) and keeps it, so later starts are quick. Your file is never sent anywhere.'
           : 'Starting…');
     input.placeholder = on ? `Ask anything, or try: ${example(state.ds, mainTarget())}` : 'Ask a question';
@@ -335,7 +346,7 @@ function ask() {
       save('ai-ready', [...new Set([...downloaded(), id])].join(','));
       aiLoad = null;
       state.convo = null;
-      prime();
+      warmUp();
     } catch (error) {
       aiLoad = null;
       aiError = `Could not start the assistant: ${error.message}`;
@@ -346,9 +357,10 @@ function ask() {
   select.onchange = () => start(select.value);
   if (select.value && !Assistant.ready && !aiLoad && Assistant.supported()) start(select.value); // downloaded before: starts by itself
 
-  const part = (title, t) => `${title ? `<h4 class="sub">${esc(title)}</h4>` : ''}${table(t[0].map(pretty), t.slice(1))}`;
+  const part = (title, t, chart) => `${title ? `<h4 class="sub">${esc(title)}</h4>` : ''}${chartHtml(chart)}${table(t[0].map(pretty), t.slice(1))}`;
+  const how = list => list?.length ? `<details class="how"><summary>How was this worked out?</summary><ul>${list.map(n => `<li>${esc(n)}</li>`).join('')}</ul></details>` : '';
   const body = m => m.you ? esc(m.you)
-    : `<p>${esc(m.ai ? m.text : pretty(m.text))}</p>${m.table ? part(m.title, m.table) : ''}${(m.more ?? []).map(x => part(x.title, x.table)).join('')}`;
+    : `<p>${esc(m.ai ? m.text : pretty(m.text))}</p>${m.table ? part(m.title, m.table, m.chart) : chartHtml(m.chart)}${(m.more ?? []).map(x => part(x.title, x.table, x.chart)).join('')}${how(m.notes)}`;
   // a long answer is read from its first line, not its last
   const showFrom = el => el.parentElement.scrollTo({ top: el.offsetTop - el.parentElement.offsetTop, behavior: reduced ? 'auto' : 'smooth' });
   const show = m => {
@@ -365,14 +377,15 @@ function ask() {
     const asked = useAI ? followUp(ds, question, state.chat.findLast(m => m.you)?.you) : question; // what the model is asked
     const reply = answer(ds, asked);
     // The model is slow and will answer anything, so it is the last resort. Code answers whatever it can compute
-    // (instantly), and a question that is not about this file is declined without asking the model at all.
-    const onTopic = !useAI || !!reply.models || !!reply.forecast || !!reply.analysis || aboutData(ds, asked, state.chat.some(m => m.you));
-    const predicting = useAI && onTopic && !reply.forecast && wantsPrediction(asked);
-    const direct = !useAI || !onTopic || !!reply.models || predicting || usable(reply);
-    const message = !onTopic ? { text: outOfScope(ds) }
-      : reply.models ? { text: 'Training the models…' }
+    // (exactly, over every row, at once). Only a question the code cannot read goes to the model, and then only to be
+    // turned into a plan that the code runs, or to be told apart from a question that is not about this file.
+    const topical = aboutData(ds, asked, state.chat.some(m => m.you));
+    // a prediction needs no language model: the trained models make it, and the answer comes with a graph
+    const predicting = topical && (!reply.forecast || reply.nodate) && !reply.query && !reply.models && wantsPrediction(asked);
+    const direct = !useAI || !!reply.models || predicting || usable(reply);
+    const message = reply.models ? { text: 'Training the models…' }
       : predicting ? { text: 'Working it out…' }
-      : direct ? reply : { text: 'Thinking…', ai: true };
+      : direct ? reply : { text: 'Working out what you mean…', ai: true };
     const turn = [{ you: question }, message];
     state.chat.push(...turn);
     turn.forEach(show);
@@ -380,9 +393,11 @@ function ask() {
 
     let facts = reply;
     if (reply.models) facts = await modelReply(reply.models).catch(error => ({ text: error.message }));
-    else if (predicting) facts = await predictReply(asked).catch(() => null) ?? reply;
-    if (!direct && !state.convo) await prime();
-    if (direct || !state.convo) {
+    else if (predicting) {
+      facts = await predictReply(asked).catch(() => null) ?? reply;
+      if (reply.nodate && facts !== reply && !/\b(if|when|given|assuming|is|=)\s*\d/.test(asked)) facts.text = `Your file has no dates, so I cannot forecast over time. Here is my guess for a typical row instead. ${facts.text}`;
+    }
+    if (direct) {
       Object.assign(message, facts, { ai: false });
       if (ds === state.ds) repaint(message);
       return;
@@ -390,19 +405,31 @@ function ask() {
 
     thinking = true;
     lockAsk();
-    let checked = null; // the model's words, once they pass the check
+    let checked = null, computed = null; // the model's words once they pass the check, or an answer the code computed from its plan
     try {
-      // the answer appears word by word and is checked at the end
-      const { text, convo } = await converse(state.convo, asked, '', t => {
-        message.text = t;
-        message.el.querySelector('p')?.replaceChildren(t);
-      });
-      if (ds === state.ds) state.convo = convo; // the model keeps what it said, so the next question stays quick
-      if (text.trim() && grounded(text, convo[0].content)) checked = text;
+      const planned = await plan(ds, asked).catch(() => null);
+      const runnable = Query.accept(ds, asked, planned); // only a plan that the question itself backs is run
+      if (runnable) computed = Query.execute(ds, runnable);
+      else if (!topical && (!planned || planned.task === 'none')) computed = { text: outOfScope(ds) }; // not about this file, by the page's check and by the model's
+      else if (planned?.task === 'none') computed = null; // the question names something in the file, so "none" is probably a slip: show what the code has
+      else if (planned && planned.task !== 'describe') computed = reply.miss || reply.generic ? { text: outOfScope(ds) } : null; // a guess the question does not back is not run
+      else {
+        if (!state.convo) await prime(); // the file summary is read once, the first time it is needed
+        if (state.convo) {
+          Object.assign(message, { text: 'Thinking…' });
+          const { text, convo } = await converse(state.convo, asked, '', t => {
+            message.text = t;
+            message.el.querySelector('p')?.replaceChildren(t);
+          });
+          if (ds === state.ds) state.convo = convo; // the model keeps what it said, so the next question stays quick
+          if (text.trim() && grounded(text, convo[0].content)) checked = text;
+        }
+      }
     } catch {
       state.convo = null; // the model stopped: the next question starts its reading again
     }
-    if (checked) message.text = checked;
+    if (computed) Object.assign(message, computed, { ai: false });
+    else if (checked) message.text = checked;
     else Object.assign(message, facts, { ai: false }); // the computed answer is always there as the fallback
     thinking = false;
     lockAsk();
@@ -412,7 +439,6 @@ function ask() {
   state.chat.forEach(show);
   paintAI();
   lockAsk();
-  if (Assistant.ready && !state.convo) prime();
   $('#ask').onsubmit = event => {
     event.preventDefault();
     if (input.value.trim()) send(input.value.trim());

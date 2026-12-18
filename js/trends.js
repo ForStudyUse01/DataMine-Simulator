@@ -184,6 +184,9 @@ const Trends = (() => {
     };
   }
 
+  const FULL = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December', Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday' };
+  const spoken = t => FULL[t] ?? t;
+
   function seasonName(j, first, unit) {
     const d = new Date(first);
     return unit === 'month' ? MONTHS[(d.getUTCMonth() + j) % 12] : unit === 'quarter' ? `Q${(d.getUTCMonth() / 3 + j) % 4 + 1}`
@@ -252,8 +255,8 @@ const Trends = (() => {
     const time = findDates(ds);
     if (!time) {
       const nums = ds.cols.filter(c => c.type === 'number'), [input] = nums;
-      return { forecast: true, text: `${ds.name} has no date column, so I cannot say what happens in the coming weeks or months. Add a column with dates (for example 2024-03-15) and ask again.`
-        + (nums.length > 1 ? ` With the AI assistant on, I can still predict from other values, for example "Predict ${nums.at(-1).name} if ${input.name} is ${fmt(middle(present(input.values)))}".` : '') };
+      return { forecast: true, nodate: true, text: `${ds.name} has no date column, so I cannot say what happens in the coming weeks or months. Add a column with dates (for example 2024-03-15) and ask again.`
+        + (nums.length > 1 ? ` I can still predict from other values, for example "Predict ${nums.at(-1).name} if ${input.name} is ${fmt(middle(present(input.values)))}".` : '') };
     }
     const measure = pickMeasure(ds, cols, time.col);
     if (!measure) return { forecast: true, text: `${ds.name} has no number column to forecast.` };
@@ -274,26 +277,50 @@ const Trends = (() => {
 
     const name = pretty(measure.name), plural = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
     const total = sum(points.map(p => p.mid)), horizon = (count === 1 ? `next ${unit}` : `next ${plural(count, unit)}`) + (ask.n && ask.unit !== unit ? ` (about ${plural(ask.n, ask.unit)})` : '');
-    const heading = summed
-      ? `${name}${scope} should add up to about ${num(total)} over the ${horizon}, starting with ${num(points[0].mid)} in ${label(step(s.first, unit, n), unit)} (${ADJECTIVE[unit]} totals).`
-      : `${name}${scope} should average about ${num(mean(points.map(p => p.mid)))} over the ${horizon}, starting at ${num(points[0].mid)} in ${label(step(s.first, unit, n), unit)}.`;
-    const past = `Across the ${plural(n, unit)} of history (${label(s.first, unit)} to ${label(lastKept, unit)}) it has ${Math.abs(rate) < .01 ? 'stayed roughly flat' : `${rate > 0 ? 'risen' : 'fallen'} by about ${num(Math.abs(trend.slope))} (${pct(Math.abs(rate))}) per ${unit}`}.`;
+    const nextLabel = label(step(s.first, unit, n), unit), error = mae / Math.max(1e-9, Math.abs(average));
+    // what the same stretch just before looked like, so the number means something
+    const before = count <= n ? (summed ? sum(y.slice(-count)) : mean(y.slice(-count))) : null, now = summed ? total : mean(points.map(p => p.mid));
+    const change = before ? (now - before) / Math.abs(before) : null;
+    const lastSpan = count === 1 ? unit : `${count} ${unit}s`, up = change > 0;
+    const versus = change === null ? '' : Math.abs(change) < .02 ? `. That is about the same as the ${lastSpan} before (${num(before)})` : `. That is ${pct(Math.abs(change))} ${up ? 'more' : 'less'} than the ${lastSpan} before (${num(before)})`;
+    const headline = `${name}${scope} should be about ${num(now)}${summed ? '' : ' on average'} over the ${horizon}${versus}.`;
+    // why it goes up or down: the busy season, or just the long-run direction
+    let reason = '';
+    if (kind === 'season' && change !== null && Math.abs(change) >= .02) {
+      const m = fit.pattern.length, hi = fit.pattern.indexOf(Math.max(...fit.pattern)), peak = spoken(seasonName(hi, s.first, unit));
+      const inPast = Array.from({ length: count }, (_, k) => (n - count + k) % m).includes(hi), inFuture = Array.from({ length: count }, (_, k) => (n + k) % m).includes(hi);
+      if (peak && !up && inPast && !inFuture) reason = `The drop is mostly because ${peak} is your busiest ${unit} and it falls in the period just before, not in the one being predicted.`;
+      else if (peak && up && inFuture && !inPast) reason = `The rise is mostly because ${peak} is your busiest ${unit} and it falls in the period being predicted.`;
+    }
+    if (!reason) reason = Math.abs(rate) < .01 ? `Your ${name.toLowerCase()} has been steady, so I expect it to stay about the same.` : `Your ${name.toLowerCase()} has been ${rate > 0 ? 'growing' : 'shrinking'} over time, and I expect that to continue.`;
+    const trust = error < .1 ? 'Good' : error < .25 ? 'Fair' : 'Low';
+    const confidence = `How much to trust it: ${trust}. I tested the method on ${plural(test, unit)} that I had hidden from it, and it was usually within about ${pct(error)} of what really happened.`;
     const pattern = kind === 'season' ? seasonPeaks(fit.pattern, s.first, unit) : '';
-    const how = `Method: ${{ flat: 'the recent level', trend: 'a straight-line trend', season: 'a straight-line trend plus a repeating pattern' }[kind]}, chosen because it did best when tested on the last ${plural(test, unit)} (off by about ${num(mae)}, or ${pct(mae / Math.max(1e-9, Math.abs(average)))}, per ${unit}).${mae / Math.max(1e-9, Math.abs(average)) > .3 ? ' That is a wide miss, so treat these numbers as rough.' : ''}`;
-    const notes = [s.partial ? `The last ${unit} (${label(s.last, unit)}) looks unfinished, so it was left out.` : '', count < wanted ? `Only ${plural(count, unit)} are shown: a forecast reaching further than the history it learned from is not reliable.` : ''].filter(Boolean);
+    const notes = [
+      `I used ${plural(n, unit)} of your history, from ${label(s.first, unit)} to ${label(lastKept, unit)}${summed ? `, adding up everything in each ${unit}` : `, averaging each ${unit}`}.`,
+      `Over that time, ${name.toLowerCase()} ${Math.abs(rate) < .01 ? 'stayed roughly flat' : `${rate > 0 ? 'rose' : 'fell'} by about ${num(Math.abs(trend.slope))} (${pct(Math.abs(rate))}) every ${unit}`}.${pattern ? ' ' + pattern : ''}`,
+      `I tried three simple ways of looking ahead: keep the recent level, keep following the straight-line trend, or follow the trend and repeat the ups and downs of past years. I kept the one that guessed the hidden ${unit}s best: ${{ flat: 'the recent level', trend: 'the straight-line trend', season: 'the trend plus repeating ups and downs' }[kind]}.`,
+      error > .3 ? 'It was often off by a lot in that test, so treat these numbers as a rough guide only. Your history is short or very bumpy.' : '',
+      s.partial ? `The last ${unit} (${label(s.last, unit)}) is not finished, so I left it out. Otherwise it would look like a sudden drop.` : '',
+      count < wanted ? `I only look ${plural(count, unit)} ahead, because guessing further than your history can support would not be reliable.` : '',
+      'The shaded area on the graph shows where the real figure should land about 4 times out of 5. A forecast only continues what happened in the past. It cannot know about changes that have not happened yet, such as a new price or a sale.',
+    ].filter(Boolean);
 
     const recent = y.slice(-3).map((v, k) => [label(step(s.first, unit, n - 3 + k), unit), num(v), 'actual']);
+    const lookBack = Math.min(n, Math.max(12, count * 2));
     return {
       forecast: true,
-      text: [heading, past, pattern, how, ...notes, 'The ranges are where results should land about 4 times in 5. A forecast only continues the past; it cannot see changes that have not happened yet.'].filter(Boolean).join(' '),
-      title: `${name}: last ${plural(recent.length, unit)} and the forecast`,
+      text: `${headline} ${reason} ${confidence}`,
+      notes,
+      title: `${name}: what happened, then the forecast`,
       table: [['Period', name, 'Range or kind'], ...recent, ...points.map((p, k) => [label(step(s.first, unit, n + k), unit), num(p.mid), `${num(p.lo)} to ${num(p.hi)}`])],
+      chart: { line: { name, actual: y.slice(-lookBack).map((v, k) => [label(step(s.first, unit, n - lookBack + k), unit), v]), ahead: points.map((p, k) => [label(step(s.first, unit, n + k), unit), p.mid, p.lo, p.hi]) } },
     };
   }
 
   function seasonPeaks(pattern, first, unit) {
     const hi = pattern.indexOf(Math.max(...pattern)), lo = pattern.indexOf(Math.min(...pattern));
-    return seasonName(hi, first, unit) ? `It has a repeating pattern: highest around ${seasonName(hi, first, unit)}, lowest around ${seasonName(lo, first, unit)}.` : '';
+    return seasonName(hi, first, unit) ? `It also repeats a yearly pattern: the highest is around ${spoken(seasonName(hi, first, unit))} and the lowest around ${spoken(seasonName(lo, first, unit))}.` : '';
   }
 
   // ---------- Top sellers ----------
@@ -329,7 +356,7 @@ const Trends = (() => {
       const body = top.map(([key, e]) => [key, num(value(e)), share(e.sum), e.n]);
       if (rest.length && summed) body.push([`${rest.length} other${rest.length === 1 ? '' : 's'}`, num(sum(rest.map(r => r[1].sum))), share(sum(rest.map(r => r[1].sum))), sum(rest.map(r => r[1].n))]);
       const what = pretty(col.name).toLowerCase(), lead = top[0], end = top.at(-1);
-      tables.push({ title: rest.length ? `${word} ${top.length} by ${what}: ${summed ? 'total' : 'average'} ${measure.name}` : `Every ${what} ranked: ${summed ? 'total' : 'average'} ${measure.name}`, table: [head, ...body] });
+      tables.push({ title: rest.length ? `${word} ${top.length} by ${what}: ${summed ? 'total' : 'average'} ${measure.name}` : `Every ${what} ranked: ${summed ? 'total' : 'average'} ${measure.name}`, table: [head, ...body], chart: { bars: top.map(([key, e]) => [String(key), value(e)]) } });
       text.push(!summed ? `${lowest ? 'Lowest' : 'Highest'} average ${name} by ${what}: ${lead[0]} (${num(value(lead[1]))}).`
         : rest.length ? `By ${what}, the ${lowest ? 'bottom' : 'top'} ${top.length} bring in ${pct(sum(top.map(t => t[1].sum)) / total)} of it, and ${lead[0]} is ${lowest ? 'lowest' : 'highest'} at ${num(value(lead[1]))} (${share(lead[1].sum)}).`
         : `By ${what}, ${lead[0]} is ${lowest ? 'lowest' : 'highest'} at ${num(value(lead[1]))} (${share(lead[1].sum)}) and ${end[0]} is ${lowest ? 'highest' : 'lowest'} at ${num(value(end[1]))} (${share(end[1].sum)}).`);
@@ -344,25 +371,26 @@ const Trends = (() => {
     const pick = time && pickUnit(time.times, rows, undefined), s = pick && series(time.times, measure, rows, pick.unit, summed);
     if (s && s.n >= 6) {
       const periods = s.y.map((v, k) => [label(step(s.first, pick.unit, k), pick.unit), v]).sort((a, b) => order(a[1], b[1])).slice(0, count);
-      tables.push({ title: `${lowest ? 'Weakest' : 'Best'} ${periods.length} ${pick.unit}s`, table: [['Period', `${summed ? 'Total' : 'Average'} ${measure.name}`, 'Share of total'], ...periods.map(([when, v]) => [when, num(v), share(v)])] });
+      tables.push({ title: `${lowest ? 'Weakest' : 'Best'} ${periods.length} ${pick.unit}s`, table: [['Period', `${summed ? 'Total' : 'Average'} ${measure.name}`, 'Share of total'], ...periods.map(([when, v]) => [when, num(v), share(v)])], chart: { bars: periods } });
       text.push(`${lowest ? 'Weakest' : 'Best'} ${pick.unit}: ${periods[0][0]} (${num(periods[0][1])}).`);
     }
-    const [first, ...more] = tables;
-    return { analysis: true, text: text.join(' '), title: first.title, table: first.table, more };
+    const [first, ...more] = tables, headline = text[1] ?? text[0];
+    return { analysis: true, text: headline, notes: text.filter(t => t !== headline), title: first.title, table: first.table, chart: first.chart, more };
   }
 
   // ---------- The way in ----------
 
   // A reply when the question is about the future of the numbers or about the top sellers; null when it is something else.
   function reply(ds, question, context) {
-    const q = words(question).join(' '), time = findDates(ds), { cols } = context;
-    const hasNumbers = /\d/.test(q.replace(/\b20\d\d\b/g, ''));
-    const wantsForecast = FUTURE.test(q) || (GUESS.test(q) && !!time && !hasNumbers && !/\b(if|when|given|assuming)\b/.test(q));
-    const named = RANKED.exec(q), word = named?.[3];
-    const wantsTop = ANALYSE.test(q) || (!!named && !NOT_ROWS.test(word) && (SALES_WORDS.test(word) || (named[2] && cols.some(c => c.type === 'category' && words(c.name).some(w => word.startsWith(w.slice(0, 4)))))));
+    // the intent is read from the words as typed ("sales" must stay "sales"); the columns come from the tidied question
+    const q = words(question).join(' '), typed = words(context.typed ?? question).join(' '), time = findDates(ds), { cols } = context;
+    const hasNumbers = /\d/.test(typed.replace(/\b20\d\d\b/g, ''));
+    const wantsForecast = FUTURE.test(typed) || (GUESS.test(typed) && !!time && !hasNumbers && !/\b(if|when|given|assuming)\b/.test(typed));
+    const named = RANKED.exec(typed), word = named?.[3];
+    const wantsTop = ANALYSE.test(typed) || (!!named && !NOT_ROWS.test(word) && (SALES_WORDS.test(word) || (named[2] && cols.some(c => c.type === 'category' && words(c.name).some(w => word.startsWith(w.slice(0, 4)))))));
     if (!wantsForecast && !wantsTop) return null;
     if (strangers(ds, q).length) return null;
-    if (wantsTop && !(wantsForecast && /\b(forecast\w*|next|future|upcoming|coming)\b/.test(q))) {
+    if (wantsTop && !(wantsForecast && /\b(forecast\w*|next|future|upcoming|coming)\b/.test(typed))) {
       return breakdown(ds, q, context, LOWEST.test(q), Math.min(25, Number(named?.[2]) || 5));
     }
     return forecast(ds, q, context);

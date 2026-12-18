@@ -372,3 +372,29 @@ h4 { margin: 1.4rem 0 .4rem; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .reveal { opacity: 1; translate: none; }
 }
+
+/* charts and "how was this worked out" inside answers */
+.msg .chart { margin: .7rem 0 .2rem; }
+.msg .chart figcaption { margin-bottom: .2rem; font-size: .82rem; color: var(--muted); }
+.msg .hbar i { animation: fill .6s var(--ease) both; }
+.plot.forecast text { font-size: 11px; fill: var(--muted); }
+.plot.forecast polyline.ahead { stroke: var(--mark); stroke-dasharray: 7 5; }
+.plot.forecast .band { fill: color-mix(in srgb, var(--mark) 30%, transparent); stroke: none; }
+.plot.forecast line.now { stroke-dasharray: 3 4; }
+.plot.forecast circle { fill: var(--mark); }
+.plot.forecast circle.here { fill: var(--brand); }
+.legend .soft-band { background: color-mix(in srgb, var(--mark) 45%, transparent); }
+details.how { margin-top: .7rem; font-size: .88rem; color: var(--muted); }
+details.how summary { cursor: pointer; font-weight: 700; color: var(--brand); }
+details.how ul { margin: .4rem 0 0; padding-left: 1.2rem; display: grid; gap: .3rem; }
+.msg .hbar.pick i { background: var(--mark); }
+.msg .hbar.pick span, .msg .hbar.pick b { font-weight: 800; }
+.plot.guess text { font-size: 12px; fill: var(--muted); }
+.plot.guess .track { fill: color-mix(in srgb, var(--brand) 14%, transparent); }
+.plot.guess .band { fill: color-mix(in srgb, var(--mark) 45%, transparent); }
+.plot.guess .avg { stroke: var(--brand); stroke-width: 2; }
+.plot.guess circle { fill: var(--mark); stroke: var(--bg, #fff); stroke-width: 2; }
+.legend .tick { width: 2px; height: .8rem; border-radius: 0; background: var(--brand); }
+.plot.scatter text { font-size: 12px; fill: var(--muted); }
+.plot.scatter .you { fill: none; stroke: var(--ink, #111); stroke-width: 3; }
+.legend .ring { background: none; border: 2px solid var(--ink, #111); box-sizing: border-box; }

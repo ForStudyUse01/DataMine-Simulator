@@ -98,17 +98,27 @@ function describe(col) {
   });
 }
 
-function correlation(a, b) { // Pearson over rows where both values exist
-  const pairs = a.values.map((x, i) => [x, b.values[i]]).filter(complete);
-  if (pairs.length < 3) return null;
-  const mx = mean(pairs.map(p => p[0])), my = mean(pairs.map(p => p[1]));
-  let xy = 0, xx = 0, yy = 0;
-  for (const [x, y] of pairs) { xy += (x - mx) * (y - my); xx += (x - mx) ** 2; yy += (y - my) ** 2; }
-  return xx && yy ? xy / Math.sqrt(xx * yy) : null;
+// Pearson over rows where both values exist, in one pass with no copies. Past 20,000 rows every nth row is used, so a huge file stays quick.
+function correlation(a, b, limit = 20000) {
+  const n = a.values.length, stride = Math.max(1, Math.ceil(n / limit));
+  let count = 0, shiftX = 0, shiftY = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+  for (let i = 0; i < n; i += stride) {
+    const rawX = a.values[i], rawY = b.values[i];
+    if (rawX === null || rawY === null) continue;
+    if (!count) { shiftX = rawX; shiftY = rawY; } // measuring from the first pair keeps the sums accurate
+    const x = rawX - shiftX, y = rawY - shiftY;
+    count++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+  }
+  if (count < 3) return null;
+  const vx = sxx - sx * sx / count, vy = syy - sy * sy / count;
+  if (vx <= 1e-12 * (sxx + 1e-300) || vy <= 1e-12 * (syy + 1e-300)) return null;
+  return Math.max(-1, Math.min(1, (sxy - sx * sy / count) / Math.sqrt(vx * vy)));
 }
 
+const MOST_NUMBER_COLUMNS = 150; // 150 columns is 11,000 pairs; more would freeze the page for no gain
+
 function correlationPairs(ds) {
-  const nums = ds.cols.filter(c => c.type === 'number');
+  const nums = ds.cols.filter(c => c.type === 'number').slice(0, MOST_NUMBER_COLUMNS);
   return nums.flatMap((a, i) => nums.slice(i + 1).map(b => ({ a: a.name, b: b.name, r: correlation(a, b) })))
     .filter(p => p.r !== null)
     .sort((x, y) => Math.abs(y.r) - Math.abs(x.r));

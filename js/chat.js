@@ -1,24 +1,24 @@
 // Answers questions about the loaded dataset. Runs locally: nothing is sent anywhere.
-if (typeof require !== 'undefined') Object.assign(globalThis, require('./data.js'), require('./trends.js'));
+if (typeof require !== 'undefined') Object.assign(globalThis, require('./data.js'), require('./trends.js'), require('./query.js'));
 
 const norm = s => String(s).toLowerCase().replace(/[_?!,'"]+/g, ' ').replace(/\s+/g, ' ').trim();
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordRe = s => new RegExp(`(?<![\\w.])${escapeRe(s)}(?:s|es)?(?![\\w.])`);
 
 const AGGREGATES = [
-  [/\b(average|mean|avg)\b/, 'average', mean],
-  [/\bmedian\b/, 'median', a => quantile(sorted(a), .5)],
+  [/\b(average|mean|avg|typical)\b/, 'average', mean],
+  [/\b(median|middle)\b/, 'middle', a => quantile(sorted(a), .5)],
   [/\b(sum|total)\b/, 'total', sum],
-  [/\b(max|maximum|highest|largest|biggest)\b/, 'maximum', a => a.reduce((x, y) => Math.max(x, y))],
-  [/\b(min|minimum|lowest|smallest)\b/, 'minimum', a => a.reduce((x, y) => Math.min(x, y))],
-  [/\b(std|standard deviation|spread)\b/, 'standard deviation', std],
+  [/\b(max|maximum|highest|largest|biggest)\b/, 'highest', a => a.reduce((x, y) => Math.max(x, y))],
+  [/\b(min|minimum|lowest|smallest)\b/, 'lowest', a => a.reduce((x, y) => Math.min(x, y))],
+  [/\b(std|standard deviation|spread|spread out|vary|varies|variation|variance)\b/, 'spread', std],
 ];
 
 const OPERATORS = [
   ['>=', (a, b) => a >= b, '>=|at least'],
   ['<=', (a, b) => a <= b, '<=|at most'],
-  ['>', (a, b) => a > b, '>|above|over|greater than|more than'],
-  ['<', (a, b) => a < b, '<|below|under|less than'],
+  ['>', (a, b) => a > b, '>|above|over|exceeds|exceeding|greater than|more than|(?:longer|bigger|larger|higher|taller|heavier|older|faster|wider|thicker|costlier|greater) than'],
+  ['<', (a, b) => a < b, '<|below|under|less than|fewer than|(?:shorter|smaller|lower|lighter|younger|slower|narrower|thinner|cheaper) than'],
   ['=', (a, b) => a === b, '=|is|equals|equal to'],
 ];
 
@@ -56,7 +56,16 @@ function findFilters(ds, q, cols) {
   return filters;
 }
 
-function answer(ds, question) {
+// "r = 0.88" means nothing to most people: say how strong the link is and what it means in practice.
+const linkWord = r => { const a = Math.abs(r); return a >= .8 ? 'Very strong' : a >= .6 ? 'Strong' : a >= .4 ? 'Moderate' : a >= .2 ? 'Weak' : 'Almost none'; };
+function linkSentence(a, b, r) {
+  const x = pretty(a).toLowerCase(), y = pretty(b).toLowerCase();
+  if (Math.abs(r) < .2) return `${x} and ${y} are not really linked: knowing one tells you almost nothing about the other (score ${r.toFixed(2)}).`;
+  return `${linkWord(r)} link between ${x} and ${y}: when ${x} goes ${r > 0 ? 'up' : 'down'}, ${y} usually goes ${r > 0 ? 'up' : 'down'} too (score ${r.toFixed(2)}, where 1 is a perfect link and 0 is none).`;
+}
+
+function answer(ds, asked) {
+  const question = Query.canonical(ds, asked); // synonyms, plurals and typos become the file's own names
   const q = norm(question);
   const cols = findColumns(ds, q);
   const filters = findFilters(ds, q, cols);
@@ -79,8 +88,13 @@ function answer(ds, question) {
   }
 
   // What happens next, and what sells best: forecasts and top-5 breakdowns, computed from the rows (see trends.js).
-  const sales = Trends.reply(ds, question, { cols, rows, scope });
+  // "Which species has the longest petals?", "which month was best", "compare A and B", "what share is North": exact answers from every row (see query.js).
+  const plan = Query.parse(ds, question);
+  if (plan?.period) return Query.execute(ds, plan); // a single best month is a question of its own, not a top-seller report
+
+  const sales = Trends.reply(ds, question, { cols, rows, scope, typed: asked });
   if (sales) return sales;
+  if (plan) return Query.execute(ds, plan);
 
   // "How do I use this website?" Only when no column is named, so data about pages or apps still works.
   if (!cols.length && /^help\b|what can (you|i)|\b(website|web site|app|simulator|datamine)\b|\bhow (to|do i|can i) (use|start|begin)\b|\bhow does (this|it) work\b|\b(guide|tutorial|instructions|getting started)\b|\bwhere (do|should) i (start|begin)\b|\b(this|the) (site|page|tool)\b/.test(q))
@@ -105,14 +119,15 @@ function answer(ds, question) {
 
   if (/\bduplicate/.test(q)) return { text: `${duplicateRows(ds)} duplicate rows.` };
 
-  if (/correlat|relationship|related|together|affects?\b|depends?\b/.test(q)) {
+  if (/correlat|relationship|\brelated\b|\btogether\b|\baffects?\b|\bdepends?\b/.test(q)) {
     if (numeric.length >= 2) {
       const r = correlation(numeric[0], numeric[1]);
-      return { text: r === null ? 'Not enough varying data to measure that.' : `Correlation between ${numeric[0].name} and ${numeric[1].name}: r = ${r.toFixed(3)}.` };
+      return r === null ? { text: 'Not enough varying data to measure that.' } : { text: linkSentence(numeric[0].name, numeric[1].name, r), chart: { bars: [[`${pretty(numeric[0].name)} and ${pretty(numeric[1].name)}`, Math.abs(r) * 100]], unit: '%', caption: 'How strongly they move together (0% = not at all, 100% = always)' } };
     }
     const pairs = correlationPairs(ds).filter(p => !numeric.length || p.a === numeric[0].name || p.b === numeric[0].name);
     return pairs.length
-      ? { text: 'Strongest correlations:', table: [['Column', 'With', 'r'], ...pairs.slice(0, 5).map(p => [p.a, p.b, p.r.toFixed(3)])] }
+      ? { text: `The strongest links between columns (correlations): ${linkSentence(pairs[0].a, pairs[0].b, pairs[0].r)}`, table: [['Column', 'With', 'How strong', 'What it means'], ...pairs.slice(0, 5).map(p => [p.a, p.b, `${linkWord(p.r)} (${p.r.toFixed(2)})`, p.r > 0 ? 'Both tend to go up together' : 'One goes up as the other goes down'])],
+        chart: { bars: pairs.slice(0, 5).map(p => [`${pretty(p.a)} and ${pretty(p.b)}`, Math.abs(p.r) * 100]), unit: '%', caption: 'How strongly each pair moves together (0% = not at all, 100% = always)' } }
       : { text: 'There are no two numeric columns to compare.' };
   }
 
@@ -144,8 +159,13 @@ function answer(ds, question) {
       else if (col.values[i] !== null) groups.get(key).push(col.values[i]);
     }
     const result = [...groups].filter(g => g[1].length).map(([k, v]) => [k, reduce(v)]).sort((a, b) => b[1] - a[1]);
-    return { text: `${label} by ${groupCol.name}${scope}:`, table: [[groupCol.name, label], ...result.slice(0, 25).map(([k, v]) => [fmt(k), fmt(v)])] };
+    return { text: `${label} by ${groupCol.name}${scope}:`, table: [[groupCol.name, label], ...result.slice(0, 25).map(([k, v]) => [fmt(k), fmt(v)])],
+      chart: result.length > 1 ? { bars: result.slice(0, 12).map(([k, v]) => [fmt(k), v]) } : undefined };
   };
+
+  // a comparison the engine could not attach to a column ("longer than 5") must not be silently ignored
+  if (!filters.length && /\b(than|above|below|over|under|least|most|between|exceeds?|exceeding)\s+-?\d/.test(q) && !/\b(top|bottom|first|last)\s+\d/.test(q))
+    return { miss: true, text: `Sorry, I am not able to answer this. Try "${suggestions(ds)[0]}" or "How do I use this?"` };
 
   if (/\b(how many|count|number of)\b/.test(q)) {
     if (groupCol) return grouped(null, 'rows', v => v.length);
@@ -158,7 +178,11 @@ function answer(ds, question) {
     const [, label, reduce] = agg;
     if (groupCol) return grouped(col, `${label} ${col.name}`, reduce);
     const values = pick(col);
-    return { text: values.length ? `The ${label} ${col.name}${scope} is ${fmt(reduce(values))} (${values.length} rows).` : `No rows match${scope}.` };
+    if (!values.length) return { text: `No rows match${scope}.` };
+    const v = fmt(reduce(values)), name = pretty(col.name).toLowerCase(), n = values.length;
+    const meaning = { average: `That is the usual value: add everything up and divide by the number of rows.`, middle: `Half of the rows are below it and half are above it.`,
+      spread: `That is how far a typical row sits from the average, so a small number means the rows are all alike.` }[label] ?? '';
+    return { text: label === 'spread' ? `${pretty(col.name)}${scope} varies by about ${v} around its average (from ${n} rows). ${meaning}` : `The ${label} ${name}${scope} is ${v} (from ${n} rows). ${meaning}`.trim() };
   }
 
   if (/\b(summary|summarize|summarise|describe|overview|insights?|tell me about)\b/.test(q) && !cols.length)
@@ -173,7 +197,7 @@ function answer(ds, question) {
   }
 
   if (filters.length) return { text: `${fmt(rows.length)} rows${scope}.` };
-  return { miss: true, text: `I could not match that to this dataset. Try asking "${suggestions(ds)[0]}" or "How do I use this?"` };
+  return { miss: true, text: `Sorry, I am not able to answer this. Try "${suggestions(ds)[0]}" or "How do I use this?"` };
 }
 
 function suggestions(ds) {

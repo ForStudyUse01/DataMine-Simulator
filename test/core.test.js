@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseCSV, makeDataset, describe, sample } = require('../js/data.js');
+const { parseCSV, makeDataset, describe, sample, correlation, correlationPairs } = require('../js/data.js');
 const { recommendSupervised, recommendClusters, apriori, pickModel } = require('../js/ml.js');
 const { answer } = require('../js/chat.js');
 const assistant = require('../js/ai.js');
@@ -97,9 +97,17 @@ test('assistant: predictions use the values in the question and name what was as
   const report = await recommendSupervised(flowers, 'species');
   const { text: facts, must } = assistant.predictFacts(report, question);
   assert.strictEqual(must, 'virginica');
-  assert.match(facts, /Species = virginica/);
-  assert.match(facts, /Petal length = 5, Petal width = 1\.8/);
-  assert.match(facts, /typical value was used for: Sepal length = .*Sepal width = /);
+  assert.match(facts, /My guess: species is virginica/);
+  const { notes, chart } = assistant.predictFacts(report, question);
+  assert.match(notes.join(' '), /I used what you told me: petal length 5, petal width 1\.8/);
+  assert.match(notes.join(' '), /typical value: sepal length .*sepal width /);
+  assert.match(facts, /right answer about \d+ times out of 100/);
+  assert.ok(chart.scatter.points.length >= 100 && chart.scatter.labels[chart.scatter.pick] === 'virginica' && chart.scatter.you[0] === 5, 'every row is a dot, with the new case marked among its own kind');
+  const oneColumn = assistant.predictFacts(await recommendSupervised(makeDataset('t', ['size', 'kind'], Array.from({ length: 60 }, (_, i) => [String(i % 10), i % 10 < 5 ? 'small' : 'big'])), 'kind'), 'predict kind if size is 8');
+  assert.ok(oneColumn.chart.bars.length === 2 && oneColumn.chart.mark === 'big', 'with one number column, bars show how common each answer is');
+  const numeric = assistant.predictFacts(await recommendSupervised(flowers, 'petal_width'), 'predict petal width if petal length is 5');
+  assert.ok(numeric.chart.guess.low < numeric.chart.guess.value && numeric.chart.guess.value < numeric.chart.guess.high, 'a number guess comes with a likely range on a graph');
+  assert.match(numeric.text, /usually off by about/);
 });
 
 test('assistant: old exchanges are dropped first and the opening stays', () => {
@@ -114,7 +122,7 @@ test('assistant: old exchanges are dropped first and the opening stays', () => {
 
 test('assistant: a generic column summary is not offered to the model as a fact', () => {
   const flowers = sample('flowers');
-  assert.ok(!assistant.usable(answer(flowers, 'Which species has the longest petals?')));
+  assert.ok(!assistant.usable(answer(flowers, 'Tell me something about petal length please')));
   assert.ok(assistant.usable(answer(flowers, 'average sepal width by species')));
 });
 
@@ -138,7 +146,7 @@ test('assistant: questions that are not about the file are declined before the m
     assert.ok(assistant.aboutData(flowers, q, true), q);
   assert.ok(!assistant.aboutData(flowers, 'and the president?'), 'a follow-up word alone is not enough without a previous answer');
   assert.ok(assistant.aboutData(sales, 'how is revenue doing'), 'one word of a column name is enough');
-  assert.match(assistant.outOfScope(flowers), /not something I can find in/);
+  assert.match(assistant.outOfScope(flowers), /Sorry, I am not able to answer this/);
 });
 
 const { Trends } = require('../js/trends.js');
@@ -170,7 +178,8 @@ test('trends: a steady rise is continued and the answer says how far ahead and h
   assert.strictEqual(ahead.length, 3);
   assert.deepStrictEqual(ahead.map(r => r[1]), ['340', '350', '360']); // 100 + 10 * 24, 25, 26
   assert.match(reply.text, /next 3 months/);
-  assert.match(reply.text, /about 4 times in 5/);
+  assert.match(reply.notes.join(' '), /about 4 times out of 5/);
+  assert.ok(reply.chart.line.ahead.length === 3 && reply.chart.line.actual.length >= 12, 'a chart of the past and the forecast comes with it');
 });
 
 test('trends: the store sample forecasts its December peak and its growth', () => {
@@ -179,7 +188,7 @@ test('trends: the store sample forecasts its December peak and its growth', () =
   const ahead = reply.table.filter(r => /to/.test(r[2])), value = r => Number(r[1].replace(/,/g, ''));
   assert.strictEqual(ahead.length, 12);
   assert.match(ahead[0][0], /Jan 2025/);
-  assert.match(reply.text, /highest around Dec/);
+  assert.match(reply.notes.join(" "), /highest is around December/);
   const year = (from, to) => store.cols.find(c => c.name === 'revenue').values.slice(from, to).reduce((s, v) => s + v, 0);
   const lastYear = year(36 * 5 - 60, 36 * 5), forecastYear = ahead.reduce((s, r) => s + value(r), 0);
   assert.ok(forecastYear > .95 * lastYear && forecastYear < 1.3 * lastYear, `${forecastYear} vs ${lastYear}`);
@@ -197,7 +206,7 @@ test('trends: an unfinished last month is left out, not read as a collapse', () 
   const rows = [];
   for (let m = 0; m < 12; m++) for (let d = 1; d <= (m === 11 ? 4 : 28); d++) rows.push([`${2023}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`, String(10 + d % 3)]);
   const reply = answer(makeDataset('daily', ['date', 'sales'], rows.map(r => r.map(String))), 'forecast sales next 2 months');
-  assert.match(reply.text, /looks unfinished/);
+  assert.match(reply.notes.join(' '), /is not finished/);
   assert.ok(reply.table.filter(r => /to/.test(r[2])).every(r => Number(r[1].replace(/,/g, '')) > 200), 'about 280 a month, not the 40 of the short month');
 });
 
@@ -219,4 +228,123 @@ test('trends: top sellers come with shares that add up, for rows, groups and mon
 test('trends: questions about something else are not turned into a forecast', () => {
   const store = sample('store');
   for (const q of ['forecast the weather next week', 'what will the stock price be next month', 'analyse my cat']) assert.ok(answer(store, q).miss, q);
+});
+
+const { Query } = require('../js/query.js');
+const staff = () => makeDataset('Staff', ['name', 'city', 'department', 'age', 'salary', 'years_at_company'],
+  [['Ann', 'Pune', 'Sales', 31, 52000, 4], ['Raj', 'Pune', 'Sales', 45, 61000, 12], ['Mia', 'Delhi', 'Tech', 29, 83000, 3], ['Sam', 'Delhi', 'Tech', 38, 95000, 9],
+    ['Eve', 'Delhi', 'Sales', 41, 58000, 10], ['Tom', 'Mumbai', 'Tech', 27, 78000, 2], ['Zoe', 'Mumbai', 'Support', 35, 39000, 6], ['Lee', 'Pune', 'Support', 52, 42000, 20],
+    ['Kim', 'Mumbai', 'Tech', 33, 88000, 5], ['Ben', 'Delhi', 'Support', 24, 36000, 1]].map(r => r.map(String)));
+
+test('query: words are matched by meaning, plurals and typos, and the rest of the question is left alone', () => {
+  const flowers = sample('flowers'), people = staff();
+  assert.strictEqual(Query.canonical(flowers, 'Which species has the longest petals?'), 'Which species has the longest petal length?');
+  assert.strictEqual(Query.canonical(flowers, 'average petal lenght for setosas, please'), 'average petal length for setosa, please');
+  assert.strictEqual(Query.canonical(people, 'average pay where age > 30'), 'average salary where age > 30');
+  assert.strictEqual(Query.canonical(people, 'how many workers per town'), 'how many workers per city');
+  assert.strictEqual(Query.canonical(flowers, 'average petal width'), 'average petal width', 'names written in full are untouched');
+  assert.strictEqual(Query.canonical(flowers, 'average petal'), 'average petal', 'a word two columns share is not guessed');
+  assert.strictEqual(Query.canonical(flowers, 'which species has the least'), 'which species has the least', 'ordinary words are not turned into values');
+});
+
+test('query: "which group has the highest..." is answered exactly from every row, in any wording', () => {
+  const flowers = sample('flowers'), people = staff();
+  assert.match(answer(flowers, 'Which species has the longest petals?').text, /^virginica has the highest average petal length: 5\.5/);
+  assert.match(answer(flowers, 'which species has the widest sepals').text, /^setosa has the highest average sepal width/); // the question a small model got wrong
+  assert.match(answer(flowers, 'Whcih specis has the shortest petals').text, /^setosa has the lowest average petal length/);
+  assert.match(answer(flowers, 'which flower has the biggest petal width').text, /^virginica/);
+  assert.match(answer(people, 'which department pays the most').text, /^Tech/);
+  assert.match(answer(people, 'which town has the most workers').text, /Delhi has the highest number of rows: 4/);
+  assert.match(answer(people, 'Which city has the lowest salary').text, /^Pune has the lowest average salary/);
+  assert.match(answer(sample('store'), 'which item sells the least').text, /^Headset has the lowest total revenue/);
+  const reply = answer(flowers, 'which species has the longest petals');
+  assert.strictEqual(reply.chart.bars.length, 3);
+  assert.ok(reply.notes.length && reply.table[0].includes('Rows'));
+});
+
+test('query: shares and side-by-side comparisons', () => {
+  const flowers = sample('flowers'), people = staff();
+  assert.match(answer(flowers, 'what percentage of rows are setosa').text, /^33\.3% of rows where species is setosa: 50 of 150/);
+  assert.match(answer(people, 'what share of salary comes from Tech').text, /^\d+\.\d% of all salary/);
+  const versus = answer(flowers, 'compare setosa and virginica');
+  assert.strictEqual(versus.table.length, 3);
+  assert.match(versus.text, /biggest difference is in petal width/);
+  assert.match(answer(people, 'compare Pune and Delhi salary').text, /^Delhi has the higher average salary/);
+});
+
+test('query: a model plan is checked against the file before it is run', () => {
+  const flowers = sample('flowers');
+  assert.strictEqual(Query.fromJSON(flowers, { task: 'stat', agg: 'mean', measure: 'height' }), null, 'a column that is not there');
+  assert.strictEqual(Query.fromJSON(flowers, '{"task": "rank"'), null, 'broken JSON');
+  assert.strictEqual(Query.fromJSON(flowers, { task: 'stat', agg: 'mean', measure: 'species' }), null, 'an average of text');
+  assert.deepStrictEqual(Query.fromJSON(flowers, { task: 'none' }), { task: 'none' });
+  const plan = Query.fromJSON(flowers, { task: 'stat', agg: 'mean', measure: 'Petal Length', filters: [{ column: 'Species', op: '=', value: 'Virginica' }] });
+  assert.strictEqual(plan.filters[0].value, 'virginica');
+  assert.match(Query.run(flowers, plan).text, /average petal length where species is virginica is 5\.5/);
+  const ranked = Query.run(flowers, Query.fromJSON(flowers, { task: 'rank', agg: 'max', measure: 'sepal width', by: 'species', order: 'asc' }));
+  assert.match(ranked.text, /^versicolor has the lowest highest sepal width|^virginica has the lowest/);
+  assert.match(Query.run(flowers, Query.fromJSON(flowers, { task: 'stat', agg: 'count', filters: [{ column: 'petal length', op: '>', value: '5' }] })).text, /of 150 rows where petal_length > 5/);
+});
+
+test('assistant: the model is shown every column and worked examples from this very file', () => {
+  const wide = makeDataset('wide', Array.from({ length: 120 }, (_, i) => `metric_${i}`), Array.from({ length: 30 }, (_, r) => Array.from({ length: 120 }, (_, c) => String((r * 7 + c) % 13))));
+  const text = assistant.planMessages(wide, 'anything')[0].content;
+  for (let i = 0; i < 120; i += 7) assert.ok(text.includes(`metric_${i}`), `metric_${i} is listed`);
+  assert.ok(assistant.dataPack(wide).includes('Every row and every column was read'));
+  const flowers = assistant.planMessages(sample('flowers'), 'Which species is tallest?');
+  assert.match(flowers[0].content, /Question: Which species has the highest sepal_length\?\nJSON: \{"measure":"sepal_length","agg":"mean","by":"species","order":"desc","task":"rank"/);
+  assert.match(flowers[1].content, /Which species is tallest\?/);
+});
+
+test('data: correlation is one fast pass that skips missing values and rejects constants', () => {
+  const col = values => ({ values });
+  assert.strictEqual(correlation(col([1, 2, 3, 4, 5]), col([2, 4, 6, 8, 10])).toFixed(6), '1.000000');
+  assert.strictEqual(correlation(col([1, 2, 3, 4, 5]), col([10, 8, 6, 4, 2])).toFixed(6), '-1.000000');
+  assert.strictEqual(correlation(col([1, null, 3, 4, 5, 6]), col([2, 5, 6, 8, null, 12])).toFixed(6), '1.000000');
+  assert.strictEqual(correlation(col([4, 4, 4, 4]), col([1, 2, 3, 4])), null);
+  assert.strictEqual(correlation(col([1e9 + 1, 1e9 + 2, 1e9 + 3, 1e9 + 4]), col([1, 2, 3, 4])).toFixed(6), '1.000000');
+  const big = 300, rows = 400, started = Date.now();
+  const wide = makeDataset('wide', Array.from({ length: big }, (_, i) => `c${i}`), Array.from({ length: rows }, (_, r) => Array.from({ length: big }, (_, c) => String(Math.sin(r * (c + 1)) * 100))));
+  assert.ok(correlationPairs(wide).length > 10000 && Date.now() - started < 8000, 'a 300 column file does not freeze');
+});
+
+test('query: "who" and "which month" questions, and nothing is guessed when the file has no such column', () => {
+  const people = staff(), store = sample('store');
+  assert.match(answer(people, 'who earns the most').text, /^Sam has the highest salary: 95,000/);
+  assert.match(answer(people, 'who is the youngest').text, /^Ben has the lowest age: 24/);
+  assert.match(answer(store, 'which month has the highest revenue').text, /^Dec 2024 had the highest total revenue/);
+  assert.ok(answer(store, 'which month has the highest revenue').chart.bars.length >= 3);
+  assert.ok(!usableReply(answer(store, 'which items are cheapest')), 'no price column, so no confident answer');
+  assert.ok(assistant.aboutData(people, 'what is the average pay'), 'pay means salary');
+  assert.ok(assistant.aboutData(people, 'which town has the youngest workers'));
+  assert.ok(!assistant.aboutData(people, 'who won the world cup'));
+  assert.ok(!assistant.aboutData(sample('flowers'), 'what is the capital of France'));
+});
+const usableReply = reply => assistant.usable(reply);
+
+test('query: a small model\'s plan is run only when the question backs it, even if it labels the task wrongly', () => {
+  const store = sample('store');
+  const guess = raw => Query.accept(store, raw.q, Query.fromJSON(store, raw.plan));
+  // a real 0.5B model said "none" but filled in sensible fields: the fields are kept as a hint and checked against the question
+  const hint = Query.fromJSON(store, { measure: 'units', agg: 'sum', by: 'product', order: 'asc', task: 'none' });
+  assert.ok(hint.measure.name === 'units' && hint.task === 'none');
+  assert.ok(guess({ q: 'how many units by product', plan: { measure: 'units', agg: 'sum', by: 'product', task: 'none' } }), 'units and product are both named');
+  assert.strictEqual(guess({ q: 'which region lags behind on sales', plan: { measure: 'units', agg: 'mean', filters: [{ column: 'region', op: '=', value: 'East' }], task: 'none' } }), null, 'units and East are not in the question');
+  assert.strictEqual(guess({ q: 'is the weather nice today', plan: { measure: 'units', agg: 'sum', task: 'none' } }), null, 'nothing in the question backs it');
+  assert.ok(guess({ q: 'average units for the south region', plan: { measure: 'units', agg: 'mean', filters: [{ column: 'region', op: '=', value: 'South' }], task: 'stat' } }));
+  assert.match(answer(store, 'what was the best month for phones').text, /had the highest total revenue where product is Phone/);
+  assert.match(answer(store, 'how much did Laptops bring in for the North region altogether').text, /^The total revenue where product is Laptop and region is North is 392,060/);
+  assert.match(answer(store, 'how many laptops sold altogether').text, /^The total units where product is Laptop/);
+  assert.ok(Query.PLAN_SCHEMA.required[0] === 'task' && Object.keys(Query.PLAN_SCHEMA.properties).at(-1) === 'task', 'the verdict comes last');
+});
+
+test('chat: a comparison is never silently ignored, and plain words are used for statistics', () => {
+  const flowers = sample('flowers');
+  assert.match(answer(flowers, 'how many flowers have petals longer than 5').text, /^48 rows where petal_length > 5/);
+  assert.match(answer(flowers, 'how many flowers have petals shorter than 2').text, /^43 rows/);
+  assert.ok(answer(flowers, 'how many rows are bigger than 7 sepals wide').miss || /rows/.test(answer(flowers, 'how many rows are bigger than 7 sepals wide').text));
+  assert.match(answer(flowers, 'how spread out are the petal lengths for versicolor').text, /varies by about 0\.37/);
+  assert.match(answer(flowers, 'what is the middle petal length').text, /Half of the rows are below it/);
+  assert.match(answer(sample('store'), 'columns that go together').text, /links between columns/);
+  assert.ok(!/links between columns/.test(answer(sample('store'), 'how much did laptops bring in altogether').text), '"altogether" is not "together"');
 });

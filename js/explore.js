@@ -18,6 +18,77 @@ const histogramBars = d => {
     <div class="range"><span>${fmt(d.min)}</span><span>${fmt(d.max)}</span></div>`;
 };
 
+// Charts inside an answer. `bars`: [label, value] pairs. `line`: the recent past, then the forecast with its likely range.
+const shortNumber = n => fmt(Math.abs(n) >= 100 ? Math.round(n) : n);
+function chartHtml(chart) {
+  if (chart?.bars?.length) {
+    const rows = chart.bars.slice(0, 12), top = Math.max(...rows.map(r => Math.abs(r[1])), 1e-9);
+    const room = Math.min(12, Math.max(4.5, .62 * Math.max(...rows.map(r => String(r[0]).length))));
+    return `<figure class="chart" style="--label:${room}rem">${chart.caption ? `<figcaption>${esc(chart.caption)}</figcaption>` : ''}${rows.map(([label, n]) =>
+      `<div class="hbar${chart.mark !== undefined && String(label) === String(chart.mark) ? ' pick' : ''}"><span title="${esc(label)}">${esc(label)}</span><i style="--v:${Math.max(1, 100 * Math.abs(n) / top)}%"></i><b>${esc(chart.unit === '%' ? `${(Math.round(n * 10) / 10)}%` : shortNumber(n))}</b></div>`).join('')}</figure>`;
+  }
+  if (chart?.guess) return guessPlot(chart.guess);
+  if (chart?.scatter) return scatterPlot(chart.scatter);
+  return chart?.line ? forecastPlot(chart.line) : '';
+}
+
+// A new case among every row of the file: each dot is a row coloured by its answer, the big ring is the case being predicted.
+function scatterPlot({ x, y, points, labels, you, pick, what }) {
+  const xs = [...points.map(p => p[0]), you[0]], ys = [...points.map(p => p[1]), you[1]];
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const X = v => 60 + 520 * (v - x0) / ((x1 - x0) || 1), Y = v => 200 - 180 * (v - y0) / ((y1 - y0) || 1);
+  const used = [...new Set(points.map(p => p[2]))].sort((a, b) => a - b).slice(0, 6);
+  return `<figure class="chart"><svg class="plot scatter" viewBox="0 0 600 250" role="img" aria-label="Rows of your file by ${esc(x)} and ${esc(y)}, coloured by ${esc(what)}; the new case sits with ${esc(labels[pick] ?? '')}">
+    <line x1="60" y1="205" x2="585" y2="205"/><line x1="60" y1="15" x2="60" y2="205"/>
+    ${points.map(p => `<circle class="dot" cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="3.5" fill="var(--s${used.indexOf(p[2]) + 1 || 1})" fill-opacity=".6"/>`).join('')}
+    <circle class="you" cx="${X(you[0])}" cy="${Y(you[1])}" r="10"><title>Your case: ${esc(x)} ${esc(shortNumber(you[0]))}, ${esc(y)} ${esc(shortNumber(you[1]))}</title></circle>
+    <text x="320" y="238" text-anchor="middle">${esc(x)} (${esc(shortNumber(x0))} to ${esc(shortNumber(x1))})</text>
+    <text x="14" y="110" text-anchor="middle" transform="rotate(-90 14 110)">${esc(y)} (${esc(shortNumber(y0))} to ${esc(shortNumber(y1))})</text>
+  </svg>
+  <p class="legend">${used.map((k, n) => `<span><i style="background:var(--s${n + 1})"></i>${esc(labels[k])}</span>`).join('')}<span><i class="ring"></i>Your case, which I put with ${esc(labels[pick] ?? '')}</span></p></figure>`;
+}
+
+// Where a predicted number sits among all the values in the file: a track from the lowest to the highest value,
+// the average as a tick, the likely range around the guess as a band, and the guess itself as a dot.
+function guessPlot({ name, value, low, high, min, max, mean }) {
+  const span = max - min || 1, X = v => 30 + 540 * Math.min(1, Math.max(0, (v - min) / span));
+  const lo = X(Math.max(min, low)), hi = X(Math.min(max, high)), at = X(value), mid = X(mean);
+  const tag = (x, text, y, anchor = 'middle') => `<text x="${x}" y="${y}" text-anchor="${anchor}">${esc(text)}</text>`;
+  return `<figure class="chart"><svg class="plot guess" viewBox="0 0 600 120" role="img" aria-label="${esc(name)}: the guess is ${esc(shortNumber(value))}, likely between ${esc(shortNumber(low))} and ${esc(shortNumber(high))}">
+    <rect class="track" x="30" y="52" width="540" height="14" rx="7"/>
+    <rect class="band" x="${lo}" y="48" width="${Math.max(6, hi - lo)}" height="22" rx="6"/>
+    <line class="avg" x1="${mid}" y1="42" x2="${mid}" y2="76"/>
+    <circle cx="${at}" cy="59" r="9"/>
+    ${tag(30, shortNumber(min), 98, 'start')}${tag(570, shortNumber(max), 98, 'end')}
+    ${tag(mid, `average ${shortNumber(mean)}`, 36)}${tag(at, `guess ${shortNumber(value)}`, 24)}
+  </svg>
+  <p class="legend"><span><i style="background:var(--mark)"></i>My guess</span><span><i class="soft-band"></i>Where the real answer probably is</span><span><i class="tick"></i>Average of your file</span><span>Left end = lowest value in your file, right end = highest</span></p></figure>`;
+}
+
+function forecastPlot({ name, actual, ahead }) {
+  const base = actual.length - 1, last = actual[base][1];
+  const values = [...actual.map(a => a[1]), ...ahead.flatMap(p => [p[2], p[3]])];
+  let lo = Math.min(...values), hi = Math.max(...values);
+  const pad = (hi - lo || 1) * .1;
+  lo = lo >= 0 && lo - pad < 0 ? 0 : lo - pad; hi += pad;
+  const total = actual.length + ahead.length, X = i => 70 + 510 * i / Math.max(1, total - 1), Y = v => 205 - 180 * (v - lo) / (hi - lo);
+  const history = actual.map((a, i) => `${X(i)},${Y(a[1])}`).join(' ');
+  const path = [`${X(base)},${Y(last)}`, ...ahead.map((p, k) => `${X(base + 1 + k)},${Y(p[1])}`)].join(' ');
+  const band = [`${X(base)},${Y(last)}`, ...ahead.map((p, k) => `${X(base + 1 + k)},${Y(p[3])}`), ...ahead.map((p, k) => `${X(base + 1 + k)},${Y(p[2])}`).reverse()].join(' ');
+  return `<figure class="chart"><svg class="plot forecast" viewBox="0 0 600 262" role="img" aria-label="${esc(name)}: recent history, then the forecast with its likely range">
+    <line x1="60" y1="215" x2="595" y2="215"/><line x1="60" y1="10" x2="60" y2="215"/>
+    <polygon class="band" points="${band}"/>
+    <line class="now" x1="${X(base)}" y1="10" x2="${X(base)}" y2="215"/>
+    <polyline points="${history}"/><polyline class="ahead" points="${path}"/>
+    ${ahead.map((p, k) => `<circle cx="${X(base + 1 + k)}" cy="${Y(p[1])}" r="4.5"><title>${esc(p[0])}: about ${esc(shortNumber(p[1]))} (${esc(shortNumber(p[2]))} to ${esc(shortNumber(p[3]))})</title></circle>`).join('')}
+    <circle class="here" cx="${X(base)}" cy="${Y(last)}" r="4.5"><title>${esc(actual[base][0])}: ${esc(shortNumber(last))}</title></circle>
+    <text x="54" y="${Y(hi) + 14}" text-anchor="end">${shortNumber(hi)}</text><text x="54" y="${Y(lo)}" text-anchor="end">${shortNumber(lo)}</text>
+    <text x="60" y="236">${esc(actual[0][0])}</text><text x="${X(base)}" y="236" text-anchor="middle">now</text><text x="595" y="236" text-anchor="end">${esc(ahead.at(-1)[0])}</text>
+    <text x="${X(base) - 6}" y="24" text-anchor="end">past</text><text x="${X(base) + 6}" y="24">forecast</text>
+  </svg>
+  <p class="legend"><span><i style="background:var(--brand)"></i>What happened</span><span><i style="background:var(--mark)"></i>Forecast</span><span><i class="soft-band"></i>Likely range (about 4 times in 5)</span></p></figure>`;
+}
+
 // A row of headline numbers. `live` ones fade in and count up as they scroll into view.
 const statRow = (list, live) => `<div class="tiles">${list.map(([label, value]) =>
   `<div class="card${live ? ' reveal' : ''}"><b${live ? ` data-count="${value}"` : ''}>${fmt(value)}</b>${label}</div>`).join('')}</div>`;
