@@ -1,7 +1,7 @@
 // The assistant of the Ask tab: a small language model that runs in the browser, on the graphics card.
 // Code computes every number and prediction; the model only puts them into words.
 // Nothing about your file is sent anywhere. Only the model's own files are downloaded, once.
-if (typeof require !== 'undefined') Object.assign(globalThis, require('./data.js'), require('./chat.js'));
+if (typeof require !== 'undefined') Object.assign(globalThis, require('./data.js'), require('./trends.js'), require('./chat.js'));
 
 const AI_MODELS = [
   { id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC', name: 'Fast', size: '0.3 GB', note: '0.5B' },
@@ -47,6 +47,7 @@ function dataPack(ds) {
     'Columns:', ...shown.map(columnLine),
     ds.cols.length > shown.length ? `(${ds.cols.length - shown.length} more columns not shown)` : '',
     ...groupLines(ds),
+    ...Trends.facts(ds),
     pairs.length ? `Strongest links: ${pairs.map(p => `${pretty(p.a)} and ${pretty(p.b)} (r ${p.r.toFixed(2)})`).join('; ')}.` : '',
     'First rows:', shown.map(c => cut(nameOf(c), 16)).join(' | '),
     ...Array.from({ length: Math.min(6, ds.rows) }, (_, i) => shown.map(c => cut(fmt(c.values[i]), 16)).join(' | ')),
@@ -59,6 +60,29 @@ const usable = reply => !reply.miss && !reply.generic;
 const factsText = reply => [pretty(reply.text), ...(reply.table ?? []).slice(0, 26).map((row, i) => (i ? row : row.map(pretty)).join(' | '))].filter(Boolean).join('\n');
 
 const wantsPrediction = question => /\b(predict|forecast|estimate|guess|what would|what will|what['’]?ll|how much (would|will))\b/i.test(question);
+
+// Is the question about this file at all? A small model will happily answer anything, so the page asks first
+// and the model never sees a question about the weather. Yes when the question names a column (or a word of
+// one), a value in the file, the file itself, how to use this site, or follows on from the last question.
+const FILE_WORDS = /\b(data|dataset|file|csv|rows?|columns?|records?|entries|table|spreadsheet|summary|summari[sz]e|describe|overview|insights?|outliers?|missing|duplicates?|correlat\w*)\b/;
+const SITE_WORDS = /^help\b|what can (you|i)\b|\b(website|web site|simulator|datamine)\b|\bhow (to|do i|can i) (use|start|begin)\b|\bhow does (this|it) work\b|\b(guide|tutorial|instructions|getting started)\b|\b(this|the) (site|page|tool)\b/;
+const FOLLOW_WORDS = /^(and|also|so|then|why|what about|how about|what else|more)\b/;
+const SMALL_WORDS = new Set(['the', 'and', 'for', 'per', 'of', 'in', 'on', 'at', 'to', 'is', 'are', 'was', 'what', 'who', 'how', 'was', 'with', 'from', 'name', 'type', 'new', 'old', 'all']);
+
+function aboutData(ds, question, afterAnswer = false) {
+  const q = norm(question);
+  if (findColumns(ds, q).length || FILE_WORDS.test(q) || SITE_WORDS.test(q)) return true;
+  if (afterAnswer && FOLLOW_WORDS.test(q)) return true;
+  const said = new Set(q.split(' ').filter(w => w.length > 2 && !SMALL_WORDS.has(w)).map(w => w.replace(/(es|s)$/, '')));
+  if (ds.cols.some(c => norm(c.name).split(' ').some(w => w.length > 2 && !SMALL_WORDS.has(w) && said.has(w.replace(/(es|s)$/, ''))))) return true;
+  return ds.cols.some(c => {
+    if (c.type !== 'category') return false;
+    const values = [...new Set(present(c.values))];
+    return values.length <= 50 && values.some(v => norm(v).length > 1 && wordRe(norm(v)).test(q));
+  });
+}
+
+const outOfScope = ds => `That is not something I can find in ${ds.name}, so I will not guess. I only answer questions about this file. Try "${suggestions(ds)[0]}".`;
 
 const NUMBER = '(-?\\d+(?:\\.\\d+)?)';
 // The value the question gives for a column: "petal length is 5", "5 petal length" or a category named in the text.
@@ -154,13 +178,15 @@ async function ready(ds) {
 
 async function converse(convo, question, facts, onText) {
   const messages = fit(convo, asUser(question, facts));
-  const text = await Assistant.write(messages, onText, 220);
+  const text = await Assistant.write(messages, onText, 120);
   return { text, convo: [...messages, { role: 'assistant', content: text }] };
 }
 
 // A question that shows what to type once the assistant is on.
 function example(ds, target) {
   const goal = ds.cols.find(c => c.name === target), inputs = ds.cols.filter(c => c.type === 'number' && c !== goal);
+  const dated = Trends.findDates(ds), measure = dated && Trends.pickMeasure(ds, [], dated.col);
+  if (measure) return `Forecast ${nameOf(measure)} for the next 3 months`;
   return goal && inputs[0] ? `Predict ${nameOf(goal)} if ${nameOf(inputs[0])} is ${fmt(middle(present(inputs[0].values)))}` : 'Summarise this file in two sentences';
 }
 
@@ -199,4 +225,4 @@ const Assistant = (() => {
   };
 })();
 
-if (typeof module !== 'undefined') module.exports = { dataPack, usable, factsText, wantsPrediction, grounded, followUp, pickTarget, predictFacts, opening, asUser, fit, example, AI_MODELS };
+if (typeof module !== 'undefined') module.exports = { aboutData, outOfScope, dataPack, usable, factsText, wantsPrediction, grounded, followUp, pickTarget, predictFacts, opening, asUser, fit, example, AI_MODELS };

@@ -346,8 +346,9 @@ function ask() {
   select.onchange = () => start(select.value);
   if (select.value && !Assistant.ready && !aiLoad && Assistant.supported()) start(select.value); // downloaded before: starts by itself
 
+  const part = (title, t) => `${title ? `<h4 class="sub">${esc(title)}</h4>` : ''}${table(t[0].map(pretty), t.slice(1))}`;
   const body = m => m.you ? esc(m.you)
-    : `<p>${esc(m.ai ? m.text : pretty(m.text))}</p>${m.table ? table(m.table[0].map(pretty), m.table.slice(1)) : ''}`;
+    : `<p>${esc(m.ai ? m.text : pretty(m.text))}</p>${m.table ? part(m.title, m.table) : ''}${(m.more ?? []).map(x => part(x.title, x.table)).join('')}`;
   // a long answer is read from its first line, not its last
   const showFrom = el => el.parentElement.scrollTo({ top: el.offsetTop - el.parentElement.offsetTop, behavior: reduced ? 'auto' : 'smooth' });
   const show = m => {
@@ -363,35 +364,41 @@ function ask() {
     const { ds } = state, useAI = Assistant.ready && !thinking && !/^(hi|hello|hey)\b/i.test(question);
     const asked = useAI ? followUp(ds, question, state.chat.findLast(m => m.you)?.you) : question; // what the model is asked
     const reply = answer(ds, asked);
-    const message = reply.models ? { text: 'Training the models…', ai: useAI } : useAI ? { text: 'Thinking…', ai: true } : reply;
+    // The model is slow and will answer anything, so it is the last resort. Code answers whatever it can compute
+    // (instantly), and a question that is not about this file is declined without asking the model at all.
+    const onTopic = !useAI || !!reply.models || !!reply.forecast || !!reply.analysis || aboutData(ds, asked, state.chat.some(m => m.you));
+    const predicting = useAI && onTopic && !reply.forecast && wantsPrediction(asked);
+    const direct = !useAI || !onTopic || !!reply.models || predicting || usable(reply);
+    const message = !onTopic ? { text: outOfScope(ds) }
+      : reply.models ? { text: 'Training the models…' }
+      : predicting ? { text: 'Working it out…' }
+      : direct ? reply : { text: 'Thinking…', ai: true };
     const turn = [{ you: question }, message];
     state.chat.push(...turn);
     turn.forEach(show);
-    if (!reply.models && !useAI) return;
+    if (!reply.models && !predicting && direct) return;
 
     let facts = reply;
     if (reply.models) facts = await modelReply(reply.models).catch(error => ({ text: error.message }));
-    else if (useAI && wantsPrediction(asked)) facts = await predictReply(asked).catch(() => null) ?? reply;
-    if (useAI && !state.convo) await prime();
-    if (!useAI || !state.convo) {
+    else if (predicting) facts = await predictReply(asked).catch(() => null) ?? reply;
+    if (!direct && !state.convo) await prime();
+    if (direct || !state.convo) {
       Object.assign(message, facts, { ai: false });
       if (ds === state.ds) repaint(message);
       return;
     }
 
-    Object.assign(message, { text: 'Thinking…', table: usable(facts) ? facts.table : undefined });
     thinking = true;
     lockAsk();
     let checked = null; // the model's words, once they pass the check
     try {
-      // a prediction is checked before it is shown; other answers appear word by word and are checked at the end
-      const given = usable(facts) ? factsText(facts) : '';
-      const { text, convo } = await converse(state.convo, asked, given, facts.must ? () => {} : t => {
+      // the answer appears word by word and is checked at the end
+      const { text, convo } = await converse(state.convo, asked, '', t => {
         message.text = t;
         message.el.querySelector('p')?.replaceChildren(t);
       });
       if (ds === state.ds) state.convo = convo; // the model keeps what it said, so the next question stays quick
-      if (text.trim() && grounded(text, `${convo[0].content}\n${given}`, facts.must)) checked = text;
+      if (text.trim() && grounded(text, convo[0].content)) checked = text;
     } catch {
       state.convo = null; // the model stopped: the next question starts its reading again
     }

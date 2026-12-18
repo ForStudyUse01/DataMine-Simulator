@@ -163,6 +163,16 @@ function sample(key) {
         return [region, f(tv), i % 29 === 5 ? '' : f(radio), f(social), f(revenue)];
       }));
   }
+  if (key === 'store') { // three years of monthly sales that grow, with a December peak
+    const stock = [['Laptop', 900, 40], ['Phone', 600, 70], ['Tablet', 350, 35], ['Headset', 90, 120], ['Camera', 450, 25]];
+    return makeDataset('Store sales (synthetic)', ['date', 'region', 'product', 'units', 'revenue'],
+      rows(36 * stock.length, i => {
+        const month = Math.floor(i / stock.length), [product, price, base] = stock[i % stock.length];
+        const units = Math.round(base * (1 + .018 * month) * (1 + .25 * Math.cos(2 * Math.PI * (month % 12 - 11) / 12)) * (.9 + .2 * rnd()));
+        const date = `${2022 + Math.floor(month / 12)}-${String(month % 12 + 1).padStart(2, '0')}-01`;
+        return [date, ['North', 'South', 'East', 'West'][Math.floor(rnd() * 4)], product, String(units), f(units * price * (.96 + .08 * rnd()), 0)];
+      }));
+  }
   const shelf = ['Milk', 'Bread', 'Butter', 'Eggs', 'Coffee', 'Sugar', 'Apples'];
   return makeDataset('Shop baskets (synthetic)', ['basket'], rows(200, () => {
     const basket = new Set(shelf.filter(() => rnd() < .22));

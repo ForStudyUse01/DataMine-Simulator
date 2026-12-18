@@ -124,7 +124,7 @@ main { max-width: 64rem; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2rem) 5r
 .drop span { color: var(--muted); }
 .drop:hover, .drop.over, .drop:focus-within { border-color: var(--mark); background: color-mix(in srgb, var(--card) 85%, #fff); }
 .drop input { position: absolute; opacity: 0; width: 1px; }
-.samples { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; }
+.samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .8rem; }
 .samples button { display: grid; margin: 0; text-align: left; padding: .9rem 1rem; color: var(--ink); border-radius: 16px; transition: border-color .2s, translate .2s var(--ease); }
 .samples button:hover { background: var(--card); border-color: var(--brand); translate: 0 -2px; }
 .samples span { font-weight: 400; font-size: .85rem; color: var(--muted); }
@@ -232,6 +232,7 @@ output:not(:empty) { animation: rise .3s var(--ease); }
 .msg { align-self: flex-start; max-width: 100%; background: var(--bg); padding: .7rem 1rem; border-radius: 16px 16px 16px 4px; animation: rise .3s var(--ease) both; }
 .msg.you { align-self: flex-end; background: var(--brand); color: var(--on-brand); border-radius: 16px 16px 4px 16px; }
 .msg p { margin: 0; }
+.msg .sub { margin: .9rem 0 .35rem; font-size: .85rem; }
 /* tables in answers carry the third colour: a filled header, a rule down the names, tinted dividers */
 .msg .scroll { border: 1px solid color-mix(in srgb, var(--mark) 45%, var(--line)); border-radius: 12px; }
 .msg th { background: var(--accent); color: var(--on-accent); }

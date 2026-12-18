@@ -1,5 +1,5 @@
 // Answers questions about the loaded dataset. Runs locally: nothing is sent anywhere.
-if (typeof require !== 'undefined') Object.assign(globalThis, require('./data.js'));
+if (typeof require !== 'undefined') Object.assign(globalThis, require('./data.js'), require('./trends.js'));
 
 const norm = s => String(s).toLowerCase().replace(/[_?!,'"]+/g, ' ').replace(/\s+/g, ' ').trim();
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -77,6 +77,10 @@ function answer(ds, question) {
     const explain = /\bhow (does|to use)\b/.test(q) || !/\b(best|which|recommend\w*|suggest\w*|use|should|compare\w*|win\w*|better|good|accurate|accuracy|score\w*|rank\w*|top|why|not)\b/.test(q);
     return { models: { q, explain, target: /\b(group|cluster)/.test(q) ? '' : cols.find(c => c.type !== 'items')?.name } };
   }
+
+  // What happens next, and what sells best: forecasts and top-5 breakdowns, computed from the rows (see trends.js).
+  const sales = Trends.reply(ds, question, { cols, rows, scope });
+  if (sales) return sales;
 
   // "How do I use this website?" Only when no column is named, so data about pages or apps still works.
   if (!cols.length && /^help\b|what can (you|i)|\b(website|web site|app|simulator|datamine)\b|\bhow (to|do i|can i) (use|start|begin)\b|\bhow does (this|it) work\b|\b(guide|tutorial|instructions|getting started)\b|\bwhere (do|should) i (start|begin)\b|\b(this|the) (site|page|tool)\b/.test(q))
@@ -176,7 +180,10 @@ function suggestions(ds) {
   const num = ds.cols.filter(c => c.type === 'number');
   const cat = ds.cols.find(c => c.type !== 'number');
   const last = num.at(-1);
+  const dated = Trends.findDates(ds), measure = Trends.pickMeasure(ds, [], dated?.col);
   return [
+    dated && measure && `Forecast ${measure.name} for the next 3 months`,
+    dated && measure && `Analyse the top 5 sales`,
     ds.cols.filter(c => c.type !== 'items').length > 1 && 'Which model is best?',
     last && cat && cat.type === 'category' && `Average ${last.name} by ${cat.name}`,
     last && `Top 5 rows by ${last.name}`,

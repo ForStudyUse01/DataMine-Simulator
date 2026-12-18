@@ -10,8 +10,8 @@
   <meta name="description" content="Upload a spreadsheet and get charts, plain-language highlights, predictions and answers. It all stays in your browser.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='5' fill='%23e5533d'/></svg>">
   <!-- ?v= makes browsers fetch new files after an update: raise it when the stylesheet or a script changes -->
-  <link rel="stylesheet" href="style.css?v=7">
-  <script src="js/theme.js?v=7"></script>
+  <link rel="stylesheet" href="style.css?v=8">
+  <script src="js/theme.js?v=8"></script>
 </head>
 <body>
   <section id="landing" aria-label="Welcome">
@@ -61,8 +61,9 @@
         <p class="muted">No file? Try an example:</p>
         <div class="samples">
           <button class="card" data-sample="flowers"><b>Flowers</b><span>Guess the species</span></button>
-          <button class="card" data-sample="sales"><b>Ad sales</b><span>Forecast revenue</span></button>
+          <button class="card" data-sample="sales"><b>Ad sales</b><span>Predict revenue</span></button>
           <button class="card" data-sample="baskets"><b>Shopping</b><span>What sells together</span></button>
+          <button class="card" data-sample="store"><b>Store sales</b><span>Forecast and top sellers</span></button>
         </div>
       </div>
       <canvas id="field" aria-hidden="true"></canvas>
@@ -74,14 +75,15 @@
   <dialog id="profile" aria-label="Column details" tabindex="-1"></dialog>
   <canvas id="trail" aria-hidden="true"></canvas>
 
-  <script src="js/data.js?v=7"></script>
-  <script src="js/ml.js?v=7"></script>
-  <script src="js/chat.js?v=7"></script>
-  <script src="js/ai.js?v=7"></script>
-  <script src="js/fx.js?v=7"></script>
-  <script src="js/diagrams.js?v=7"></script>
-  <script src="js/explore.js?v=7"></script>
-  <script src="js/app.js?v=7"></script>
-  <script src="js/landing.js?v=7"></script>
+  <script src="js/data.js?v=8"></script>
+  <script src="js/trends.js?v=8"></script>
+  <script src="js/ml.js?v=8"></script>
+  <script src="js/chat.js?v=8"></script>
+  <script src="js/ai.js?v=8"></script>
+  <script src="js/fx.js?v=8"></script>
+  <script src="js/diagrams.js?v=8"></script>
+  <script src="js/explore.js?v=8"></script>
+  <script src="js/app.js?v=8"></script>
+  <script src="js/landing.js?v=8"></script>
 </body>
 </html>

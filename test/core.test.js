@@ -129,3 +129,94 @@ test('assistant: numbers the code did not supply, and predictions that miss the 
   assert.ok(assistant.grounded('The predicted Species is setosa.', sources, 'setosa'));
   assert.ok(assistant.grounded('It is 1,234 units', 'total 1234'));
 });
+
+test('assistant: questions that are not about the file are declined before the model sees them', () => {
+  const flowers = sample('flowers'), sales = sample('sales');
+  for (const q of ['Who is the president of France?', 'What is the capital of India', 'Write me a poem about the sea', 'What is the weather today?', 'Tell me about France'])
+    assert.ok(!assistant.aboutData(flowers, q), q);
+  for (const q of ['Which species has the longest petals?', 'average sepal width by species', 'And for virginica?', 'Describe this file', 'How do I use this?', 'what about petal'])
+    assert.ok(assistant.aboutData(flowers, q, true), q);
+  assert.ok(!assistant.aboutData(flowers, 'and the president?'), 'a follow-up word alone is not enough without a previous answer');
+  assert.ok(assistant.aboutData(sales, 'how is revenue doing'), 'one word of a column name is enough');
+  assert.match(assistant.outOfScope(flowers), /not something I can find in/);
+});
+
+const { Trends } = require('../js/trends.js');
+
+test('trends: dates are read in the common written forms', () => {
+  const day = Date.UTC(2024, 2, 15);
+  for (const text of ['2024-03-15', '2024/03/15', '3/15/2024', '15 Mar 2024', 'March 15, 2024', '15-Mar-2024', '2024-03-15 10:30']) assert.strictEqual(Trends.parseDate(text), day, text);
+  assert.strictEqual(Trends.parseDate('15/03/2024', true), day);
+  assert.strictEqual(Trends.parseDate('Mar 2024'), Date.UTC(2024, 2, 1));
+  assert.strictEqual(Trends.parseDate('2024-Q2'), Date.UTC(2024, 3, 1));
+  for (const text of ['2024-02-30', 'hello', '12345', 'North']) assert.strictEqual(Trends.parseDate(text), null, text);
+});
+
+test('trends: the date column is found, and a file without one is told so', () => {
+  assert.strictEqual(Trends.findDates(sample('store')).col.name, 'date');
+  assert.strictEqual(Trends.findDates(sample('sales')), null);
+  assert.strictEqual(Trends.findDates(sample('flowers')), null);
+  const yearly = makeDataset('y', ['year', 'sales'], [[2019, 10], [2020, 12], [2021, 14], [2022, 16], [2023, 18]].map(r => r.map(String)));
+  assert.strictEqual(Trends.findDates(yearly).col.name, 'year');
+  assert.match(answer(sample('sales'), 'forecast revenue for the next 3 months').text, /no date column/);
+});
+
+test('trends: a steady rise is continued and the answer says how far ahead and how sure', () => {
+  const rows = Array.from({ length: 24 }, (_, i) => [`${2023 + (i >> 1) / 6 | 0}-${String(i % 12 + 1).padStart(2, '0')}-01`, String(100 + 10 * i)]);
+  const line = makeDataset('line', ['date', 'sales'], rows);
+  const reply = answer(line, 'Forecast sales for the next 3 months');
+  assert.ok(reply.forecast);
+  const ahead = reply.table.filter(r => /to/.test(r[2]));
+  assert.strictEqual(ahead.length, 3);
+  assert.deepStrictEqual(ahead.map(r => r[1]), ['340', '350', '360']); // 100 + 10 * 24, 25, 26
+  assert.match(reply.text, /next 3 months/);
+  assert.match(reply.text, /about 4 times in 5/);
+});
+
+test('trends: the store sample forecasts its December peak and its growth', () => {
+  const store = sample('store'), reply = answer(store, 'predict revenue for the next 12 months');
+  assert.ok(reply.forecast);
+  const ahead = reply.table.filter(r => /to/.test(r[2])), value = r => Number(r[1].replace(/,/g, ''));
+  assert.strictEqual(ahead.length, 12);
+  assert.match(ahead[0][0], /Jan 2025/);
+  assert.match(reply.text, /highest around Dec/);
+  const year = (from, to) => store.cols.find(c => c.name === 'revenue').values.slice(from, to).reduce((s, v) => s + v, 0);
+  const lastYear = year(36 * 5 - 60, 36 * 5), forecastYear = ahead.reduce((s, r) => s + value(r), 0);
+  assert.ok(forecastYear > .95 * lastYear && forecastYear < 1.3 * lastYear, `${forecastYear} vs ${lastYear}`);
+});
+
+test('trends: "next year", a calendar year and a filter each set the horizon and the rows', () => {
+  const store = sample('store');
+  assert.strictEqual(answer(store, 'forecast revenue next year').table.filter(r => /to/.test(r[2])).length, 12);
+  assert.strictEqual(answer(store, 'what will revenue be in 2025').table.filter(r => /to/.test(r[2])).length, 12);
+  assert.match(answer(store, 'forecast revenue for laptop next 3 months').text, /where product is Laptop/);
+  assert.match(answer(store, 'forecast units next quarter').text, /next quarter/);
+});
+
+test('trends: an unfinished last month is left out, not read as a collapse', () => {
+  const rows = [];
+  for (let m = 0; m < 12; m++) for (let d = 1; d <= (m === 11 ? 4 : 28); d++) rows.push([`${2023}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`, String(10 + d % 3)]);
+  const reply = answer(makeDataset('daily', ['date', 'sales'], rows.map(r => r.map(String))), 'forecast sales next 2 months');
+  assert.match(reply.text, /looks unfinished/);
+  assert.ok(reply.table.filter(r => /to/.test(r[2])).every(r => Number(r[1].replace(/,/g, '')) > 200), 'about 280 a month, not the 40 of the short month');
+});
+
+test('trends: top sellers come with shares that add up, for rows, groups and months', () => {
+  const store = sample('store'), reply = answer(store, 'Analyse the top 5 sales');
+  assert.ok(reply.analysis);
+  const all = [reply, ...reply.more].map(r => r.title ?? '');
+  assert.ok(all.some(t => /product/.test(t)) && all.some(t => /rows by revenue/.test(t)) && all.some(t => /months/.test(t)), all.join(' | '));
+  const products = [reply, ...reply.more].find(r => /product/.test(r.title)).table;
+  assert.strictEqual(products[1][0], 'Phone');
+  const shares = products.slice(1).map(r => parseFloat(r[2]));
+  assert.ok(Math.abs(shares.reduce((a, b) => a + b, 0) - 100) < 2.5, shares.join());
+  assert.deepStrictEqual(answer(store, 'top 5 products').table[0].slice(0, 2), ['Product', 'Total revenue']);
+  assert.match(answer(store, 'bottom 3 regions').title, /Bottom 3/);
+  assert.ok(answer(sample('sales'), 'top 5 sales').analysis, 'works without dates too');
+  assert.strictEqual(answer(store, 'top 2 rows by revenue').analysis, undefined, 'the old row ranking still works');
+});
+
+test('trends: questions about something else are not turned into a forecast', () => {
+  const store = sample('store');
+  for (const q of ['forecast the weather next week', 'what will the stock price be next month', 'analyse my cat']) assert.ok(answer(store, q).miss, q);
+});
