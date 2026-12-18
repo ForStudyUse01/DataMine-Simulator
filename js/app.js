@@ -513,7 +513,11 @@ function load(ds) {
 async function loadFile(file) {
   if (!file) return;
   try {
-    if (file.size > 10e6) throw new Error('That file is over 10 MB. Try a smaller one.');
+    if (file.size > 25e6) throw new Error('That file is over 25 MB. Try a smaller one.');
+    if (file.size > 2e6) { // reading a big file keeps the page busy for a few seconds, so say so first
+      $('#error').textContent = `Reading your file (${(file.size / 1e6).toFixed(1)} MB). This can take a few seconds…`;
+      await new Promise(done => requestAnimationFrame(() => setTimeout(done, 30))); // let the message reach the screen
+    }
     const { header, body } = parseCSV(await file.text());
     load(makeDataset(file.name, header, body));
   } catch (error) {

@@ -247,7 +247,7 @@ node --test test/core.test.js
 
 ## Using your own data
 
-- Accepted files: `.csv`, `.tsv` and `.txt`, up to 10 MB. Measured in Node on made-up files: 100,000 rows × 10 columns loads in under a second, 100,000 × 60 (32 MB of text) in about 2.5 seconds, 20,000 × 300 in about 2.5 seconds, and a question about any of them is answered in under 100 ms. Every row and column is read for answers and for the model's summary; the correlation search looks at the first 150 number columns and, for each pair, at most 20,000 rows.
+- Accepted files: `.csv`, `.tsv` and `.txt`, up to 25 MB (a file over 2 MB shows "Reading your file…" first, because loading keeps the page busy for a few seconds). Measured in Node on made-up files: 100,000 rows × 10 columns loads in under a second, 100,000 × 60 (32 MB of text) in about 2.5 seconds, 20,000 × 300 in about 2.5 seconds, and a question about any of them is answered in under 100 ms. Every row and column is read for answers and for the model's summary; the correlation search looks at the first 150 number columns and, for each pair, at most 20,000 rows.
 - The first row must be column names.
 - Commas, semicolons and tabs are detected as the separator.
 - A column is read as numbers, categories, or a list of items, depending on what it holds.
